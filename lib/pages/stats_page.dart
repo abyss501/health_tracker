@@ -1,8 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../database_helper.dart';
+import '../services/ai_service.dart';
 
-/// 统计页：本周数据汇总卡片与「生成AI分析」按钮占位。
+/// 统计页：本周数据汇总与 AI 健康分析。
 class StatsPage extends StatefulWidget {
   const StatsPage({super.key});
 
@@ -13,6 +14,10 @@ class StatsPage extends StatefulWidget {
 class _StatsPageState extends State<StatsPage> {
   late DateTime _weekStart;
   late Future<Map<String, dynamic>> _weeklyFuture;
+  final AIService _aiService = AIService();
+  bool _isAnalyzing = false;
+  String? _aiResult;
+  String? _aiError;
 
   @override
   void initState() {
@@ -28,7 +33,11 @@ class _StatsPageState extends State<StatsPage> {
   }
 
   void _reload() {
-    setState(_loadData);
+    setState(() {
+      _loadData();
+      _aiResult = null;
+      _aiError = null;
+    });
   }
 
   String _formatDay(DateTime date) => '${date.month}/${date.day}';
@@ -40,10 +49,42 @@ class _StatsPageState extends State<StatsPage> {
     return hours.toStringAsFixed(1);
   }
 
-  void _showAiPlaceholder() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('AI 分析功能即将上线，敬请期待')),
-    );
+  String _errorMessage(Object error) {
+    final message = error.toString();
+    if (message.startsWith('Exception: ')) {
+      return message.substring('Exception: '.length);
+    }
+    return message;
+  }
+
+  Future<void> _analyzeWeek(Map<String, dynamic> summary) async {
+    if (_isAnalyzing) {
+      return;
+    }
+    setState(() {
+      _isAnalyzing = true;
+      _aiResult = null;
+      _aiError = null;
+    });
+
+    try {
+      final result = await _aiService.analyzeWeek(summary);
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _aiResult = result;
+        _isAnalyzing = false;
+      });
+    } catch (e) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _aiError = _errorMessage(e);
+        _isAnalyzing = false;
+      });
+    }
   }
 
   @override
@@ -71,13 +112,13 @@ class _StatsPageState extends State<StatsPage> {
               (summary['avgSleepHours'] as num?)?.toDouble() ?? 0;
 
           return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+            padding: const EdgeInsets.all(16),
             children: [
               Text(
                 '本周（${_formatDay(_weekStart)} - ${_formatDay(weekEnd)}）',
                 style: TextStyle(fontSize: 13, color: Colors.grey[600]),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 16),
               _StatCard(
                 icon: Icons.restaurant_menu,
                 color: Colors.orange,
@@ -85,7 +126,7 @@ class _StatsPageState extends State<StatsPage> {
                 value: '$totalCaloriesIn',
                 unit: '千卡',
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 16),
               _StatCard(
                 icon: Icons.local_fire_department,
                 color: Colors.redAccent,
@@ -94,7 +135,7 @@ class _StatsPageState extends State<StatsPage> {
                 unit: '分钟',
                 sub: '总消耗 $totalCaloriesBurned 千卡',
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 16),
               _StatCard(
                 icon: Icons.bedtime,
                 color: Colors.indigo,
@@ -107,20 +148,37 @@ class _StatsPageState extends State<StatsPage> {
                   totalCaloriesBurned == 0 &&
                   totalExerciseMinutes == 0 &&
                   avgSleepHours == 0) ...[
-                const SizedBox(height: 10),
+                const SizedBox(height: 16),
                 _buildEmptyBanner(),
               ],
-              const SizedBox(height: 24),
+              const SizedBox(height: 16),
               FilledButton.icon(
-                onPressed: _showAiPlaceholder,
+                onPressed: _isAnalyzing ? null : () => _analyzeWeek(summary),
                 style: FilledButton.styleFrom(
                   backgroundColor: Colors.teal,
                   foregroundColor: Colors.white,
                   minimumSize: const Size.fromHeight(48),
                 ),
-                icon: const Icon(Icons.auto_awesome),
-                label: const Text('生成AI分析'),
+                icon: _isAnalyzing
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.auto_awesome),
+                label: Text(_isAnalyzing ? '正在分析…' : '生成AI分析'),
               ),
+              if (_aiResult != null) ...[
+                const SizedBox(height: 16),
+                _buildAiResultCard(_aiResult!),
+              ],
+              if (_aiError != null) ...[
+                const SizedBox(height: 16),
+                _buildAiErrorCard(_aiError!, summary),
+              ],
             ],
           );
         },
@@ -128,9 +186,100 @@ class _StatsPageState extends State<StatsPage> {
     );
   }
 
+  Widget _buildAiResultCard(String result) {
+    return Card(
+      elevation: 0,
+      color: Colors.white,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: Colors.teal.withValues(alpha: 0.25)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.auto_awesome, color: Colors.teal, size: 20),
+                SizedBox(width: 8),
+                Text(
+                  'AI 健康建议',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.teal,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              result,
+              style: TextStyle(
+                fontSize: 14,
+                height: 1.6,
+                color: Colors.grey[800],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAiErrorCard(
+    String message,
+    Map<String, dynamic> summary,
+  ) {
+    return Card(
+      elevation: 0,
+      color: Colors.white,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: Colors.red.withValues(alpha: 0.25)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.error_outline, color: Colors.red[400], size: 20),
+                const SizedBox(width: 8),
+                const Text(
+                  'AI分析失败',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              message,
+              style: TextStyle(
+                fontSize: 13,
+                height: 1.5,
+                color: Colors.grey[700],
+              ),
+            ),
+            const SizedBox(height: 12),
+            FilledButton.tonalIcon(
+              onPressed: _isAnalyzing ? null : () => _analyzeWeek(summary),
+              icon: const Icon(Icons.refresh, size: 18),
+              label: const Text('重试'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildEmptyBanner() {
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.teal.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(12),
@@ -195,7 +344,7 @@ class _StatCard extends StatelessWidget {
       color: Colors.white,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(12),
         side: BorderSide(color: Colors.grey[200]!),
       ),
       child: Padding(

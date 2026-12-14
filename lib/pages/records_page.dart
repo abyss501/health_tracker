@@ -221,14 +221,14 @@ class _RecordsPageState extends State<RecordsPage>
           return _buildEmptyView(emptyMessage, emptyHint);
         }
         return ListView.builder(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
           itemCount: rows.length,
           itemBuilder: (context, index) => Card(
             elevation: 0,
             color: Colors.white,
-            margin: const EdgeInsets.only(bottom: 10),
+            margin: const EdgeInsets.only(bottom: 16),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(12),
               side: BorderSide(color: Colors.grey[200]!),
             ),
             child: tileBuilder(rows[index]),

@@ -90,7 +90,7 @@ class _HomePageState extends State<HomePage> {
     return Scaffold(
       appBar: AppBar(title: const Text('健康打卡')),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -109,7 +109,7 @@ class _HomePageState extends State<HomePage> {
             _buildTodaySummaryCard(),
             const SizedBox(height: 16),
             _buildEntryCards(),
-            const SizedBox(height: 24),
+            const SizedBox(height: 16),
             _buildRecentDietSection(),
           ],
         ),
@@ -123,7 +123,7 @@ class _HomePageState extends State<HomePage> {
       color: Colors.white,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(12),
         side: BorderSide(color: Colors.grey[200]!),
       ),
       child: Padding(
@@ -223,7 +223,7 @@ class _HomePageState extends State<HomePage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(message, style: TextStyle(color: Colors.grey[700])),
-            TextButton.icon(
+            FilledButton.tonalIcon(
               onPressed: _reload,
               icon: const Icon(Icons.refresh, size: 18),
               label: const Text('重试'),
@@ -289,7 +289,7 @@ class _HomePageState extends State<HomePage> {
           color: Colors.white,
           margin: EdgeInsets.zero,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(12),
             side: BorderSide(color: Colors.grey[200]!),
           ),
           child: Padding(
@@ -394,11 +394,11 @@ class _EntryCard extends StatelessWidget {
       color: Colors.white,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(12),
         side: BorderSide(color: Colors.grey[200]!),
       ),
       child: InkWell(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(12),
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 18),
