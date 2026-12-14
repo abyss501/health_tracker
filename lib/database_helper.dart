@@ -1,10 +1,10 @@
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
-/// 本地 SQLite 数据库单例。
+/// 大作业进度与文件管家的本地 SQLite 单例。
 ///
-/// 负责饮食、运动、睡眠三张记录表的增删改查，以及今日/本周数据汇总。
-/// 所有数据库异常不做捕获吞掉，直接向上抛出由调用方处理。
+/// 负责作业任务、任务步骤、归档文件三张表的读写。
+/// 数据库异常一律向上抛出，由调用方决定如何提示用户。
 class DatabaseHelper {
   DatabaseHelper._internal();
 
@@ -16,12 +16,21 @@ class DatabaseHelper {
   /// 获取单例实例（与 [DatabaseHelper()] 等价）。
   static DatabaseHelper get instance => _instance;
 
-  static const String _databaseName = 'health_tracker.db';
+  static const String _databaseName = 'homework_agent.db';
   static const int _databaseVersion = 1;
+
+  /// 任务状态：进行中。
+  static const String statusInProgress = '进行中';
+
+  /// 任务状态：已完成。
+  static const String statusDone = '已完成';
+
+  /// 紧急任务的时间窗口：截止时间在 3 天以内。
+  static const Duration urgentWindow = Duration(days: 3);
 
   Database? _database;
 
-  /// 获取数据库连接，首次访问时打开数据库并按需建表。
+  /// 获取数据库连接，首次访问时打开数据库并建表。
   Future<Database> get database async {
     final db = _database;
     if (db != null) {
@@ -44,275 +53,241 @@ class DatabaseHelper {
 
   Future<void> _onCreate(Database db, int version) async {
     await db.execute('''
-      CREATE TABLE diet_records (
+      CREATE TABLE homework_tasks (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        food_name TEXT,
-        meal_type TEXT,
-        calories INTEGER,
-        record_date TEXT,
+        course TEXT,
+        title TEXT,
+        deadline TEXT,
+        submit_format TEXT,
+        submit_platform TEXT,
+        note TEXT,
+        status TEXT DEFAULT '进行中',
         created_at TEXT
       )
     ''');
     await db.execute('''
-      CREATE TABLE exercise_records (
+      CREATE TABLE task_steps (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        exercise_name TEXT,
-        duration_minutes INTEGER,
-        calories_burned INTEGER,
-        record_date TEXT,
+        task_id INTEGER,
+        step_title TEXT,
+        is_done INTEGER DEFAULT 0,
+        sort_order INTEGER,
         created_at TEXT
       )
     ''');
     await db.execute('''
-      CREATE TABLE sleep_records (
+      CREATE TABLE file_records (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        sleep_hours REAL,
-        quality TEXT,
-        record_date TEXT,
+        original_name TEXT,
+        archived_path TEXT,
+        new_name TEXT,
+        course_category TEXT,
+        file_type TEXT,
         created_at TEXT
       )
     ''');
   }
 
-  // ---------------- 饮食记录 ----------------
+  // ---------------- 作业任务 ----------------
 
-  Future<int> insertDietRecord(Map<String, dynamic> row) async {
+  Future<int> insertTask(Map<String, dynamic> row) async {
     final db = await database;
-    return db.insert('diet_records', row);
+    return db.insert('homework_tasks', row);
   }
 
-  Future<List<Map<String, dynamic>>> queryAllDietRecords() async {
+  /// 按截止时间升序返回全部作业任务。
+  Future<List<Map<String, dynamic>>> queryAllTasks() async {
     final db = await database;
-    return db.query(
-      'diet_records',
-      orderBy: 'record_date DESC, created_at DESC',
+    return db.query('homework_tasks', orderBy: 'deadline ASC');
+  }
+
+  Future<Map<String, dynamic>?> queryTaskById(int id) async {
+    final db = await database;
+    final rows = await db.query(
+      'homework_tasks',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
     );
+    return rows.isEmpty ? null : rows.first;
   }
 
-  Future<List<Map<String, dynamic>>> queryDietRecordsByDate(
-      String recordDate) async {
-    final db = await database;
-    return db.query(
-      'diet_records',
-      where: 'record_date = ?',
-      whereArgs: [recordDate],
-      orderBy: 'id DESC',
-    );
-  }
-
-  Future<int> updateDietRecord(int id, Map<String, dynamic> row) async {
+  Future<int> updateTask(int id, Map<String, dynamic> row) async {
     final db = await database;
     return db.update(
-      'diet_records',
+      'homework_tasks',
       row,
       where: 'id = ?',
       whereArgs: [id],
     );
   }
 
-  Future<int> deleteDietRecord(int id) async {
+  /// 删除作业任务，同时删除该任务下的所有进度步骤。
+  Future<int> deleteTask(int id) async {
     final db = await database;
-    return db.delete(
-      'diet_records',
-      where: 'id = ?',
-      whereArgs: [id],
-    );
+    return db.transaction((txn) async {
+      await txn.delete(
+        'task_steps',
+        where: 'task_id = ?',
+        whereArgs: [id],
+      );
+      return txn.delete(
+        'homework_tasks',
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+    });
   }
 
-  // ---------------- 运动记录 ----------------
-
-  Future<int> insertExerciseRecord(Map<String, dynamic> row) async {
-    final db = await database;
-    return db.insert('exercise_records', row);
+  /// 截止时间在 3 天以内且未完成的任务（含已逾期任务），按截止时间升序。
+  Future<List<Map<String, dynamic>>> getUrgentTasks() async {
+    final tasks = await queryAllTasks();
+    final now = DateTime.now();
+    final urgent = <Map<String, dynamic>>[];
+    for (final task in tasks) {
+      if (task['status'] == statusDone) {
+        continue;
+      }
+      final deadline = parseDateTime(task['deadline']);
+      if (deadline == null) {
+        continue;
+      }
+      if (deadline.difference(now) <= urgentWindow) {
+        urgent.add(task);
+      }
+    }
+    return urgent;
   }
 
-  Future<List<Map<String, dynamic>>> queryAllExerciseRecords() async {
+  // ---------------- 任务步骤 ----------------
+
+  Future<int> insertStep(Map<String, dynamic> row) async {
+    final db = await database;
+    return db.insert('task_steps', row);
+  }
+
+  Future<List<Map<String, dynamic>>> queryStepsByTask(int taskId) async {
     final db = await database;
     return db.query(
-      'exercise_records',
-      orderBy: 'record_date DESC, created_at DESC',
+      'task_steps',
+      where: 'task_id = ?',
+      whereArgs: [taskId],
+      orderBy: 'sort_order ASC',
     );
   }
 
-  Future<List<Map<String, dynamic>>> queryExerciseRecordsByDate(
-      String recordDate) async {
-    final db = await database;
-    return db.query(
-      'exercise_records',
-      where: 'record_date = ?',
-      whereArgs: [recordDate],
-      orderBy: 'id DESC',
-    );
-  }
-
-  Future<int> updateExerciseRecord(int id, Map<String, dynamic> row) async {
+  Future<int> updateStepDone(int id, bool isDone) async {
     final db = await database;
     return db.update(
-      'exercise_records',
-      row,
+      'task_steps',
+      <String, dynamic>{'is_done': isDone ? 1 : 0},
       where: 'id = ?',
       whereArgs: [id],
     );
   }
 
-  Future<int> deleteExerciseRecord(int id) async {
+  Future<int> deleteStepsByTask(int taskId) async {
     final db = await database;
     return db.delete(
-      'exercise_records',
-      where: 'id = ?',
-      whereArgs: [id],
+      'task_steps',
+      where: 'task_id = ?',
+      whereArgs: [taskId],
     );
   }
 
-  // ---------------- 睡眠记录 ----------------
+  // ---------------- 归档文件 ----------------
 
-  Future<int> insertSleepRecord(Map<String, dynamic> row) async {
+  Future<int> insertFileRecord(Map<String, dynamic> row) async {
     final db = await database;
-    return db.insert('sleep_records', row);
+    return db.insert('file_records', row);
   }
 
-  Future<List<Map<String, dynamic>>> queryAllSleepRecords() async {
+  Future<List<Map<String, dynamic>>> queryAllFileRecords() async {
     final db = await database;
-    return db.query(
-      'sleep_records',
-      orderBy: 'record_date DESC, created_at DESC',
-    );
+    return db.query('file_records', orderBy: 'created_at DESC');
   }
 
-  Future<List<Map<String, dynamic>>> querySleepRecordsByDate(
-      String recordDate) async {
-    final db = await database;
-    return db.query(
-      'sleep_records',
-      where: 'record_date = ?',
-      whereArgs: [recordDate],
-      orderBy: 'id DESC',
-    );
-  }
-
-  Future<int> updateSleepRecord(int id, Map<String, dynamic> row) async {
-    final db = await database;
-    return db.update(
-      'sleep_records',
-      row,
-      where: 'id = ?',
-      whereArgs: [id],
-    );
-  }
-
-  Future<int> deleteSleepRecord(int id) async {
+  Future<int> deleteFileRecord(int id) async {
     final db = await database;
     return db.delete(
-      'sleep_records',
+      'file_records',
       where: 'id = ?',
       whereArgs: [id],
     );
   }
 
-  // ---------------- 统计汇总 ----------------
+  // ---------------- 日期工具 ----------------
 
-  /// 返回今日摘要：饮食餐数、运动总分钟、睡眠小时。
-  Future<Map<String, dynamic>> getTodaySummary() async {
-    final today = formatDate(DateTime.now());
-    final dietRows = await queryDietRecordsByDate(today);
-    final exerciseRows = await queryExerciseRecordsByDate(today);
-    final sleepRows = await querySleepRecordsByDate(today);
+  /// 格式化为 yyyy-MM-dd HH:mm，供 deadline 字段统一存储与展示。
+  static String formatDateTime(DateTime time) {
+    final month = time.month.toString().padLeft(2, '0');
+    final day = time.day.toString().padLeft(2, '0');
+    final hour = time.hour.toString().padLeft(2, '0');
+    final minute = time.minute.toString().padLeft(2, '0');
+    return '${time.year}-$month-$day $hour:$minute';
+  }
 
-    var exerciseMinutes = 0;
-    for (final row in exerciseRows) {
-      exerciseMinutes += _toInt(row['duration_minutes']);
+  /// 解析 yyyy-MM-dd HH:mm 形式的截止时间，无法解析时返回 null。
+  static DateTime? parseDateTime(Object? value) {
+    if (value == null) {
+      return null;
     }
-    var sleepHours = 0.0;
-    for (final row in sleepRows) {
-      sleepHours += _toDouble(row['sleep_hours']);
+    final text = value.toString().trim();
+    if (text.isEmpty) {
+      return null;
     }
-
-    return <String, dynamic>{
-      'dietCount': dietRows.length,
-      'exerciseMinutes': exerciseMinutes,
-      'sleepHours': sleepHours,
-    };
-  }
-
-  /// 统计从 [startDate] 起、连续 7 天（含当天）的数据：
-  /// 总摄入热量、总运动消耗、总运动分钟、平均睡眠小时。
-  Future<Map<String, dynamic>> getWeeklySummary(DateTime startDate) async {
-    final start = formatDate(startDate);
-    final end = formatDate(startDate.add(const Duration(days: 7)));
-
-    final dietRows = await _queryDietRecordsBetween(start, end);
-    final exerciseRows = await _queryExerciseRecordsBetween(start, end);
-    final sleepRows = await _querySleepRecordsBetween(start, end);
-
-    var totalCaloriesIn = 0;
-    for (final row in dietRows) {
-      totalCaloriesIn += _toInt(row['calories']);
+    final match = RegExp(
+      r'^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})',
+    ).firstMatch(text);
+    if (match != null) {
+      return DateTime(
+        int.parse(match.group(1)!),
+        int.parse(match.group(2)!),
+        int.parse(match.group(3)!),
+        int.parse(match.group(4)!),
+        int.parse(match.group(5)!),
+      );
     }
-
-    var totalCaloriesBurned = 0;
-    var totalExerciseMinutes = 0;
-    for (final row in exerciseRows) {
-      totalCaloriesBurned += _toInt(row['calories_burned']);
-      totalExerciseMinutes += _toInt(row['duration_minutes']);
+    final singleDate = RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})$').firstMatch(text);
+    if (singleDate != null) {
+      return DateTime(
+        int.parse(singleDate.group(1)!),
+        int.parse(singleDate.group(2)!),
+        int.parse(singleDate.group(3)!),
+      );
     }
+    return DateTime.tryParse(text);
+  }
 
-    var sleepHoursSum = 0.0;
-    for (final row in sleepRows) {
-      sleepHoursSum += _toDouble(row['sleep_hours']);
+  /// 距离截止时间的天数（按 24 小时向上取整）；已逾期返回 0 或负数，无法解析返回 null。
+  static int? daysLeft(Object? deadline) {
+    final time = parseDateTime(deadline);
+    if (time == null) {
+      return null;
     }
-    final avgSleepHours =
-        sleepRows.isEmpty ? 0.0 : sleepHoursSum / sleepRows.length;
-
-    return <String, dynamic>{
-      'totalCaloriesIn': totalCaloriesIn,
-      'totalCaloriesBurned': totalCaloriesBurned,
-      'totalExerciseMinutes': totalExerciseMinutes,
-      'avgSleepHours': avgSleepHours,
-    };
+    final diff = time.difference(DateTime.now());
+    if (diff.isNegative) {
+      return -1;
+    }
+    return (diff.inHours / 24).ceil();
   }
 
-  Future<List<Map<String, dynamic>>> _queryDietRecordsBetween(
-      String start, String end) async {
-    final db = await database;
-    return db.query(
-      'diet_records',
-      where: 'record_date >= ? AND record_date < ?',
-      whereArgs: [start, end],
-      orderBy: 'id DESC',
-    );
+  /// 面向界面的倒计时文案。
+  static String countdownLabel(Object? deadline) {
+    final time = parseDateTime(deadline);
+    if (time == null) {
+      return '未设置截止';
+    }
+    final diff = time.difference(DateTime.now());
+    if (diff.isNegative) {
+      return '已逾期';
+    }
+    if (diff.inMinutes < 60) {
+      return '不足 1 小时';
+    }
+    if (diff.inHours < 24) {
+      return '今天截止';
+    }
+    return '剩 ${(diff.inHours / 24).ceil()} 天';
   }
-
-  Future<List<Map<String, dynamic>>> _queryExerciseRecordsBetween(
-      String start, String end) async {
-    final db = await database;
-    return db.query(
-      'exercise_records',
-      where: 'record_date >= ? AND record_date < ?',
-      whereArgs: [start, end],
-      orderBy: 'id DESC',
-    );
-  }
-
-  Future<List<Map<String, dynamic>>> _querySleepRecordsBetween(
-      String start, String end) async {
-    final db = await database;
-    return db.query(
-      'sleep_records',
-      where: 'record_date >= ? AND record_date < ?',
-      whereArgs: [start, end],
-      orderBy: 'id DESC',
-    );
-  }
-
-  /// 将日期格式化为 yyyy-MM-dd，保证 TEXT 日期比较按字典序正确进行。
-  String formatDate(DateTime date) {
-    final month = date.month.toString().padLeft(2, '0');
-    final day = date.day.toString().padLeft(2, '0');
-    return '${date.year}-$month-$day';
-  }
-
-  static int _toInt(Object? value) => value is num ? value.toInt() : 0;
-
-  static double _toDouble(Object? value) =>
-      value is num ? value.toDouble() : 0.0;
 }

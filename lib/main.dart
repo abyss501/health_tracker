@@ -1,23 +1,23 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'database_helper.dart';
+import 'pages/agent_page.dart';
+import 'pages/files_page.dart';
 import 'pages/home_page.dart';
-import 'pages/records_page.dart';
-import 'pages/stats_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await DatabaseHelper.instance.database;
-  runApp(const HealthTrackerApp());
+  runApp(const HomeworkAgentApp());
 }
 
-class HealthTrackerApp extends StatelessWidget {
-  const HealthTrackerApp({super.key});
+class HomeworkAgentApp extends StatelessWidget {
+  const HomeworkAgentApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: '健康打卡',
+      title: '大作业进度与文件管家',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
@@ -34,7 +34,7 @@ class HealthTrackerApp extends StatelessWidget {
   }
 }
 
-/// 应用主框架：底部三个 Tab，IndexedStack 保留各页面状态。
+/// 应用主框架：三 Tab 底部导航，IndexedStack 保留各页面状态。
 class MainPage extends StatefulWidget {
   const MainPage({super.key});
 
@@ -56,10 +56,10 @@ class _MainPageState extends State<MainPage> {
     return Scaffold(
       body: IndexedStack(
         index: _currentIndex,
-        children: [
-          HomePage(onGoTab: _goToTab),
-          const RecordsPage(),
-          const StatsPage(),
+        children: const [
+          HomePage(),
+          FilesPage(),
+          AgentPage(),
         ],
       ),
       bottomNavigationBar: BottomNavigationBar(
@@ -72,19 +72,19 @@ class _MainPageState extends State<MainPage> {
         unselectedFontSize: 12,
         items: const [
           BottomNavigationBarItem(
-            icon: Icon(Icons.home_outlined),
-            activeIcon: Icon(Icons.home),
-            label: '首页',
+            icon: Icon(Icons.assignment_outlined),
+            activeIcon: Icon(Icons.assignment),
+            label: '作业看板',
           ),
           BottomNavigationBarItem(
-            icon: Icon(Icons.edit_note_outlined),
-            activeIcon: Icon(Icons.edit_note),
-            label: '记录',
+            icon: Icon(Icons.folder_open_outlined),
+            activeIcon: Icon(Icons.folder_open),
+            label: '文件管家',
           ),
           BottomNavigationBarItem(
-            icon: Icon(Icons.insights_outlined),
-            activeIcon: Icon(Icons.insights),
-            label: '统计',
+            icon: Icon(Icons.notifications_active_outlined),
+            activeIcon: Icon(Icons.notifications_active),
+            label: '进度提醒',
           ),
         ],
       ),

@@ -39,6 +39,9 @@ dependencies:
   path: ^1.9.1
   http: ^1.7.0
   intl: ^0.20.3
+  file_picker: ^13.6.3
+  syncfusion_flutter_pdf: ^35.2.17
+  path_provider: ^2.1.6
 
 dev_dependencies:
   flutter_test:

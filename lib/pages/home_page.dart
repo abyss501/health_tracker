@@ -1,23 +1,21 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../database_helper.dart';
-import 'add_diet_page.dart';
-import 'add_exercise_page.dart';
+import 'add_homework_page.dart';
+import 'homework_detail_page.dart';
+import 'import_pdf_page.dart';
 
-/// 首页：问候语、今日摘要、快捷入口与最近饮食记录。
+/// 作业看板首页：问候语、最近 DDL、紧急提醒、任务列表与两个入口。
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, required this.onGoTab});
-
-  /// 切换底部导航 Tab（1 = 记录，2 = 统计）。
-  final ValueChanged<int> onGoTab;
+  const HomePage({super.key});
 
   @override
   State<HomePage> createState() => _HomePageState();
 }
 
 class _HomePageState extends State<HomePage> {
-  late Future<Map<String, dynamic>> _todaySummaryFuture;
-  late Future<List<Map<String, dynamic>>> _recentDietFuture;
+  late Future<_BoardData> _boardFuture;
+  bool _isSeeding = false;
 
   @override
   void initState() {
@@ -26,25 +24,24 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _loadData() {
+    _boardFuture = _fetchBoard();
+  }
+
+  Future<_BoardData> _fetchBoard() async {
     final helper = DatabaseHelper.instance;
-    _todaySummaryFuture = helper.getTodaySummary();
-    _recentDietFuture = helper
-        .queryAllDietRecords()
-        .then((rows) => rows.take(3).toList());
+    final tasks = await helper.queryAllTasks();
+    final urgentTasks = await helper.getUrgentTasks();
+    return _BoardData(tasks: tasks, urgentTasks: urgentTasks);
   }
 
   void _reload() {
     setState(_loadData);
   }
 
-  Future<void> _openAddPage(Widget addPage) async {
-    final saved = await Navigator.of(context).push<bool>(
-      MaterialPageRoute<bool>(builder: (_) => addPage),
-    );
-    if (!mounted || saved != true) {
-      return;
-    }
-    _reload();
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   String _greeting() {
@@ -64,60 +61,156 @@ class _HomePageState extends State<HomePage> {
     return '晚上好';
   }
 
-  String _todayLabel() {
-    final now = DateTime.now();
-    const weekdays = ['星期一', '星期二', '星期三', '星期四', '星期五', '星期六', '星期日'];
-    return '${now.month}月${now.day}日 ${weekdays[now.weekday - 1]}';
-  }
-
-  String _text(Object? value) => value?.toString() ?? '';
-
-  String _mealName(Object? mealType) {
-    final value = _text(mealType);
-    return value.isEmpty ? '未分类' : value;
-  }
-
-  String _formatHours(double hours) {
-    if (hours == hours.roundToDouble()) {
-      return hours.toInt().toString();
+  String _nearestDeadlineText(List<Map<String, dynamic>> tasks) {
+    Map<String, dynamic>? nearest;
+    for (final task in tasks) {
+      if (task['status'] == DatabaseHelper.statusDone) {
+        continue;
+      }
+      nearest = task;
+      break;
     }
-    return hours.toStringAsFixed(1);
+    if (nearest == null) {
+      return '暂无进行中的作业 DDL';
+    }
+    final days = DatabaseHelper.daysLeft(nearest['deadline']);
+    if (days == null) {
+      return '最近 DDL 未设置截止时间';
+    }
+    if (days <= 0) {
+      return '最近 DDL 已逾期';
+    }
+    if (days == 1) {
+      return '最近 DDL 今天截止';
+    }
+    return '距离最近 DDL 还有 $days 天';
+  }
+
+  Future<void> _openDetail(Map<String, dynamic> task) async {
+    final id = (task['id'] as num).toInt();
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(builder: (_) => HomeworkDetailPage(taskId: id)),
+    );
+    if (!mounted) {
+      return;
+    }
+    if (changed == true) {
+      _reload();
+    }
+  }
+
+  Future<void> _openAddHomework() async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(builder: (_) => const AddHomeworkPage()),
+    );
+    if (!mounted) {
+      return;
+    }
+    if (saved == true) {
+      _reload();
+    }
+  }
+
+  Future<void> _openImportPdf() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (_) => const ImportPdfPage()),
+    );
+  }
+
+  Future<void> _loadSampleTask() async {
+    if (_isSeeding) {
+      return;
+    }
+    setState(() {
+      _isSeeding = true;
+    });
+    try {
+      final now = DateTime.now();
+      final deadline = now.add(const Duration(days: 2));
+      await DatabaseHelper.instance.insertTask(<String, dynamic>{
+        'course': '高等数学',
+        'title': '第三章作业',
+        'deadline': DatabaseHelper.formatDateTime(deadline),
+        'submit_format': 'PDF',
+        'submit_platform': '学习通',
+        'note': '示例任务：用于演示近 3 天紧急提醒',
+        'status': DatabaseHelper.statusInProgress,
+        'created_at': now.toIso8601String(),
+      });
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _isSeeding = false;
+        _loadData();
+      });
+      _showMessage('已加载示例作业');
+    } catch (e) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _isSeeding = false;
+      });
+      _showMessage('加载示例作业失败：$e');
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('健康打卡')),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              _greeting(),
-              style: theme.textTheme.headlineSmall
-                  ?.copyWith(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              _todayLabel(),
-              style: theme.textTheme.bodyMedium
-                  ?.copyWith(color: Colors.grey[600]),
-            ),
-            const SizedBox(height: 16),
-            _buildTodaySummaryCard(),
-            const SizedBox(height: 16),
-            _buildEntryCards(),
-            const SizedBox(height: 16),
-            _buildRecentDietSection(),
-          ],
-        ),
+      appBar: AppBar(title: const Text('作业看板')),
+      body: FutureBuilder<_BoardData>(
+        future: _boardFuture,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (snapshot.hasError) {
+            return _buildErrorView('作业看板加载失败：${snapshot.error}');
+          }
+          final data =
+              snapshot.data ??
+              const _BoardData(
+                tasks: <Map<String, dynamic>>[],
+                urgentTasks: <Map<String, dynamic>>[],
+              );
+          return ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              _buildHeader(data.tasks),
+              const SizedBox(height: 16),
+              _buildUrgentCard(data.urgentTasks),
+              const SizedBox(height: 16),
+              _buildEntryButtons(),
+              const SizedBox(height: 16),
+              _buildTaskSection(data.tasks),
+            ],
+          );
+        },
       ),
     );
   }
 
-  Widget _buildTodaySummaryCard() {
+  Widget _buildHeader(List<Map<String, dynamic>> tasks) {
+    final now = DateTime.now();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          _greeting(),
+          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '${now.month} 月 ${now.day} 日 · ${_nearestDeadlineText(tasks)}',
+          style: TextStyle(fontSize: 13, color: Colors.grey[600]),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildUrgentCard(List<Map<String, dynamic>> urgentTasks) {
     return Card(
       elevation: 0,
       color: Colors.white,
@@ -128,84 +221,69 @@ class _HomePageState extends State<HomePage> {
       ),
       child: Padding(
         padding: const EdgeInsets.all(16),
-        child: FutureBuilder<Map<String, dynamic>>(
-          future: _todaySummaryFuture,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const SizedBox(
-                height: 88,
-                child: Center(child: CircularProgressIndicator()),
-              );
-            }
-            if (snapshot.hasError) {
-              return _buildErrorBlock('今日摘要加载失败');
-            }
-            final summary = snapshot.data ?? const <String, dynamic>{};
-            final dietCount = (summary['dietCount'] as num?)?.toInt() ?? 0;
-            final exerciseMinutes =
-                (summary['exerciseMinutes'] as num?)?.toInt() ?? 0;
-            final sleepHours = (summary['sleepHours'] as num?)?.toDouble() ?? 0;
-            if (dietCount == 0 && exerciseMinutes == 0 && sleepHours == 0) {
-              return SizedBox(
-                height: 88,
-                child: Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.lightbulb_outline, color: Colors.teal),
-                      const SizedBox(height: 8),
-                      Text(
-                        '今天还没有记录，点击下方卡片开始',
-                        style: TextStyle(color: Colors.grey[700]),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            }
-            return Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                _buildSummaryItem(
-                    Icons.restaurant_menu, Colors.orange, '$dietCount', '餐'),
-                _buildSummaryItem(Icons.directions_run, Colors.blue,
-                    '$exerciseMinutes', '分钟'),
-                _buildSummaryItem(Icons.bedtime, Colors.indigo,
-                    _formatHours(sleepHours), '小时'),
+                Icon(
+                  Icons.notifications_active_outlined,
+                  size: 20,
+                  color: Colors.orange[700],
+                ),
+                const SizedBox(width: 8),
+                const Text(
+                  '近 3 天紧急提醒',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                ),
               ],
-            );
-          },
+            ),
+            const SizedBox(height: 12),
+            if (urgentTasks.isEmpty)
+              Text(
+                '近 3 天没有紧急 DDL',
+                style: TextStyle(fontSize: 13, color: Colors.grey[600]),
+              )
+            else
+              Column(
+                children: [
+                  for (var i = 0; i < urgentTasks.length; i++) ...[
+                    _buildUrgentItem(urgentTasks[i]),
+                    if (i < urgentTasks.length - 1)
+                      const SizedBox(height: 10),
+                  ],
+                ],
+              ),
+          ],
         ),
       ),
     );
   }
 
-  Widget _buildSummaryItem(
-      IconData icon, Color color, String value, String unit) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
+  Widget _buildUrgentItem(Map<String, dynamic> task) {
+    final deadline = DatabaseHelper.parseDateTime(task['deadline']);
+    final isOverdue =
+        deadline != null && deadline.difference(DateTime.now()).isNegative;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          width: 40,
-          height: 40,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Icon(icon, color: color, size: 22),
+        Icon(
+          isOverdue ? Icons.warning_amber_rounded : Icons.schedule,
+          size: 18,
+          color: isOverdue ? Colors.red[400] : Colors.orange[700],
         ),
-        const SizedBox(height: 8),
-        Text.rich(
-          TextSpan(
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              TextSpan(
-                text: value,
-                style: const TextStyle(
-                    fontSize: 18, fontWeight: FontWeight.bold),
+              Text(
+                '${task['course'] ?? ''} · ${task['title'] ?? ''}',
+                style: const TextStyle(fontSize: 14),
               ),
-              TextSpan(
-                text: ' $unit',
+              const SizedBox(height: 2),
+              Text(
+                '${task['deadline'] ?? ''}（${DatabaseHelper.countdownLabel(task['deadline'])}）',
                 style: TextStyle(fontSize: 12, color: Colors.grey[600]),
               ),
             ],
@@ -215,180 +293,119 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _buildErrorBlock(String message) {
-    return SizedBox(
-      height: 88,
-      child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(message, style: TextStyle(color: Colors.grey[700])),
-            FilledButton.tonalIcon(
-              onPressed: _reload,
-              icon: const Icon(Icons.refresh, size: 18),
-              label: const Text('重试'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildEntryCards() {
+  Widget _buildEntryButtons() {
     return Row(
       children: [
         Expanded(
-          child: _EntryCard(
-            icon: Icons.restaurant,
-            color: Colors.orange,
-            label: '添加饮食',
-            onTap: () => _openAddPage(const AddDietPage()),
+          child: FilledButton.icon(
+            onPressed: _openImportPdf,
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.teal,
+              foregroundColor: Colors.white,
+              minimumSize: const Size.fromHeight(48),
+            ),
+            icon: const Icon(Icons.upload_file),
+            label: const Text('导入PDF要求'),
           ),
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: 12),
         Expanded(
-          child: _EntryCard(
-            icon: Icons.directions_run,
-            color: Colors.blue,
-            label: '添加运动',
-            onTap: () => _openAddPage(const AddExercisePage()),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _EntryCard(
-            icon: Icons.auto_awesome,
-            color: Colors.purple,
-            label: '查看AI建议',
-            onTap: () => widget.onGoTab(2),
+          child: FilledButton.tonalIcon(
+            onPressed: _openAddHomework,
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(48),
+            ),
+            icon: const Icon(Icons.add_task),
+            label: const Text('手动添加作业'),
           ),
         ),
       ],
     );
   }
 
-  Widget _buildRecentDietSection() {
+  Widget _buildTaskSection(List<Map<String, dynamic>> tasks) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             const Text(
-              '最近饮食',
+              '作业任务',
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
-            TextButton(
-              onPressed: () => widget.onGoTab(1),
-              child: const Text('查看全部'),
+            const SizedBox(width: 8),
+            Text(
+              '共 ${tasks.length} 条',
+              style: TextStyle(fontSize: 12, color: Colors.grey[600]),
             ),
           ],
         ),
-        Card(
-          elevation: 0,
-          color: Colors.white,
-          margin: EdgeInsets.zero,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: BorderSide(color: Colors.grey[200]!),
+        const SizedBox(height: 12),
+        if (tasks.isEmpty)
+          _buildEmptyTasks()
+        else
+          Column(
+            children: [
+              for (var i = 0; i < tasks.length; i++) ...[
+                _buildTaskCard(tasks[i]),
+                if (i < tasks.length - 1) const SizedBox(height: 16),
+              ],
+            ],
           ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: FutureBuilder<List<Map<String, dynamic>>>(
-              future: _recentDietFuture,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const SizedBox(
-                    height: 120,
-                    child: Center(child: CircularProgressIndicator()),
-                  );
-                }
-                if (snapshot.hasError) {
-                  return _buildErrorBlock('记录加载失败');
-                }
-                final rows = snapshot.data ?? const <Map<String, dynamic>>[];
-                if (rows.isEmpty) {
-                  return SizedBox(
-                    height: 120,
-                    child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.no_meals_outlined,
-                              size: 40, color: Colors.grey[400]),
-                          const SizedBox(height: 8),
-                          Text(
-                            '暂无记录，去添加第一条吧',
-                            style: TextStyle(color: Colors.grey[600]),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                }
-                return Column(
-                  children: [
-                    for (var i = 0; i < rows.length; i++) ...[
-                      _buildDietTile(rows[i]),
-                      if (i < rows.length - 1)
-                        const Divider(height: 1, indent: 16, endIndent: 16),
-                    ],
-                  ],
-                );
-              },
-            ),
-          ),
-        ),
       ],
     );
   }
 
-  Widget _buildDietTile(Map<String, dynamic> row) {
-    final calories = (row['calories'] as num?)?.toInt() ?? 0;
-    return ListTile(
-      leading: Container(
-        width: 40,
-        height: 40,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: Colors.orange.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(12),
+  Widget _buildEmptyTasks() {
+    return Card(
+      elevation: 0,
+      color: Colors.white,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: Colors.grey[200]!),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          children: [
+            Icon(
+              Icons.assignment_outlined,
+              size: 48,
+              color: Colors.grey[400],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '还没有作业任务，点击下方【导入PDF要求】或【手动添加作业】开始',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13, color: Colors.grey[700]),
+            ),
+            const SizedBox(height: 12),
+            FilledButton.tonalIcon(
+              onPressed: _isSeeding ? null : _loadSampleTask,
+              icon: _isSeeding
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.auto_awesome, size: 18),
+              label: Text(_isSeeding ? '正在加载…' : '加载示例作业'),
+            ),
+          ],
         ),
-        child: const Icon(Icons.restaurant_menu,
-            color: Colors.orange, size: 20),
-      ),
-      title: Text(
-        _text(row['food_name']),
-        style: const TextStyle(fontWeight: FontWeight.w600),
-      ),
-      subtitle: Text(
-        '${_mealName(row['meal_type'])} · ${_text(row['record_date'])}',
-        style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-      ),
-      trailing: Text(
-        '$calories 千卡',
-        style: const TextStyle(color: Colors.teal, fontWeight: FontWeight.w600),
       ),
     );
   }
-}
 
-/// 首页快捷入口卡片。
-class _EntryCard extends StatelessWidget {
-  const _EntryCard({
-    required this.icon,
-    required this.color,
-    required this.label,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final Color color;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildTaskCard(Map<String, dynamic> task) {
+    final status =
+        (task['status'] as String?) ?? DatabaseHelper.statusInProgress;
+    final isDone = status == DatabaseHelper.statusDone;
+    final countdown = isDone
+        ? '已完成'
+        : DatabaseHelper.countdownLabel(task['deadline']);
+    final isOverdue = !isDone && countdown == '已逾期';
     return Card(
       elevation: 0,
       color: Colors.white,
@@ -399,27 +416,57 @@ class _EntryCard extends StatelessWidget {
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
-        onTap: onTap,
+        onTap: () => _openDetail(task),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 18),
+          padding: const EdgeInsets.all(16),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 44,
-                height: 44,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.12),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(icon, color: color),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${task['course'] ?? ''}',
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  _buildStatusChip(status),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '${task['title'] ?? ''}',
+                style: const TextStyle(fontSize: 14),
               ),
               const SizedBox(height: 10),
-              Text(
-                label,
-                style:
-                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              Row(
+                children: [
+                  Icon(
+                    Icons.event_outlined,
+                    size: 16,
+                    color: Colors.grey[500],
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '截止 ${task['deadline'] ?? ''}',
+                      style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                    ),
+                  ),
+                  Text(
+                    countdown,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: isDone
+                          ? Colors.grey[500]
+                          : (isOverdue ? Colors.red[400] : Colors.teal),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -427,4 +474,58 @@ class _EntryCard extends StatelessWidget {
       ),
     );
   }
+
+  Widget _buildStatusChip(String status) {
+    final isDone = status == DatabaseHelper.statusDone;
+    final color = isDone ? Colors.grey : Colors.teal;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        status,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: isDone ? Colors.grey[700] : Colors.teal,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildErrorView(String message) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.error_outline, size: 56, color: Colors.red[300]),
+          const SizedBox(height: 12),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Text(
+              message,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.grey[700]),
+            ),
+          ),
+          const SizedBox(height: 8),
+          FilledButton.tonalIcon(
+            onPressed: _reload,
+            icon: const Icon(Icons.refresh, size: 18),
+            label: const Text('重试'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 作业看板一次性加载的数据集合。
+class _BoardData {
+  const _BoardData({required this.tasks, required this.urgentTasks});
+
+  final List<Map<String, dynamic>> tasks;
+  final List<Map<String, dynamic>> urgentTasks;
 }
