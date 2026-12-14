@@ -1,9 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../database_helper.dart';
+import '../services/ai_service.dart';
 import 'add_homework_page.dart';
 
-/// 作业详情：基础信息、状态切换、删除，以及第 2 轮接入的进度步骤区域。
+/// 作业详情：基础信息、进度步骤勾选、AI 拆解、紧急提醒与删除。
 class HomeworkDetailPage extends StatefulWidget {
   const HomeworkDetailPage({super.key, required this.taskId});
 
@@ -14,8 +15,13 @@ class HomeworkDetailPage extends StatefulWidget {
 }
 
 class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
+  final AIService _aiService = AIService();
+
   late Future<_DetailData> _detailFuture;
   bool _isBusy = false;
+  bool _isSplitting = false;
+  bool _reminderHidden = false;
+  String? _splitError;
 
   @override
   void initState() {
@@ -41,6 +47,14 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  String _errorMessage(Object error) {
+    final message = error.toString();
+    if (message.startsWith('Exception: ')) {
+      return message.substring('Exception: '.length);
+    }
+    return message;
   }
 
   Future<void> _toggleStatus(Map<String, dynamic> task) async {
@@ -77,6 +91,72 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
         _isBusy = false;
       });
       _showMessage('操作失败：$e');
+    }
+  }
+
+  Future<void> _toggleStep(Map<String, dynamic> step) async {
+    final stepId = (step['id'] as num).toInt();
+    final isDone = (step['is_done'] as num?)?.toInt() == 1;
+    try {
+      await DatabaseHelper.instance.updateStepDone(stepId, !isDone);
+      if (!mounted) {
+        return;
+      }
+      setState(_loadData);
+    } catch (e) {
+      if (!mounted) {
+        return;
+      }
+      _showMessage('更新步骤失败：$e');
+    }
+  }
+
+  Future<void> _splitSteps(Map<String, dynamic> task) async {
+    if (_isSplitting) {
+      return;
+    }
+    setState(() {
+      _isSplitting = true;
+      _splitError = null;
+    });
+    try {
+      final newSteps = await _aiService.splitSteps(task);
+      final helper = DatabaseHelper.instance;
+      await helper.deleteUnfinishedStepsByTask(widget.taskId);
+      final remaining = await helper.queryStepsByTask(widget.taskId);
+      var maxOrder = 0;
+      for (final step in remaining) {
+        final value = (step['sort_order'] as num?)?.toInt() ?? 0;
+        if (value > maxOrder) {
+          maxOrder = value;
+        }
+      }
+      final now = DateTime.now().toIso8601String();
+      for (var i = 0; i < newSteps.length; i++) {
+        await helper.insertStep(<String, dynamic>{
+          'task_id': widget.taskId,
+          'step_title': newSteps[i],
+          'is_done': 0,
+          'sort_order': maxOrder + i + 1,
+          'created_at': now,
+        });
+      }
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _isSplitting = false;
+        _loadData();
+      });
+      _showMessage('已生成 ${newSteps.length} 条拆解步骤');
+    } catch (e) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _isSplitting = false;
+        _splitError = _errorMessage(e);
+      });
     }
   }
 
@@ -141,8 +221,21 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
     }
   }
 
-  void _onAiBreakdown() {
-    _showMessage('AI 拆解进度将在下一轮接入');
+  bool _shouldRemind(Map<String, dynamic> task) {
+    if (task['status'] == DatabaseHelper.statusDone) {
+      return false;
+    }
+    final days = DatabaseHelper.daysLeft(task['deadline']);
+    return days != null && days <= 3;
+  }
+
+  String _reminderText(Map<String, dynamic> task) {
+    final days = DatabaseHelper.daysLeft(task['deadline']);
+    final remaining = days == null
+        ? '时间未设置'
+        : (days <= 0 ? '已经逾期' : '还剩 $days 天');
+    return '距离【${task['course'] ?? ''}-${task['title'] ?? ''}】截止$remaining，'
+        '我检测到进度还没完成，需要我帮你拆解剩余进度吗？';
   }
 
   @override
@@ -167,11 +260,15 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              if (!_reminderHidden && _shouldRemind(task)) ...[
+                _buildReminderCard(task),
+                const SizedBox(height: 16),
+              ],
               _buildInfoCard(task, status),
               const SizedBox(height: 16),
               _buildActionCard(task, isDone),
               const SizedBox(height: 16),
-              _buildStepsCard(data.steps),
+              _buildStepsCard(task, data.steps),
             ],
           );
         },
@@ -179,8 +276,7 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
     );
   }
 
-  Widget _buildInfoCard(Map<String, dynamic> task, String status) {
-    final isDone = status == DatabaseHelper.statusDone;
+  Widget _buildCard({required Widget child}) {
     return Card(
       elevation: 0,
       color: Colors.white,
@@ -189,62 +285,151 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(color: Colors.grey[200]!),
       ),
+      child: Padding(padding: const EdgeInsets.all(16), child: child),
+    );
+  }
+
+  Widget _buildReminderCard(Map<String, dynamic> task) {
+    return Card(
+      elevation: 0,
+      color: Colors.white,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: Colors.teal.withValues(alpha: 0.35)),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
+            const Row(
               children: [
-                Expanded(
-                  child: Text(
-                    '${task['course'] ?? ''}',
-                    style: const TextStyle(fontSize: 13, color: Colors.grey),
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: (isDone ? Colors.grey : Colors.teal).withValues(
-                      alpha: 0.12,
-                    ),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    status,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: isDone ? Colors.grey[700] : Colors.teal,
-                    ),
+                Icon(Icons.auto_awesome, size: 20, color: Colors.teal),
+                SizedBox(width: 8),
+                Text(
+                  '进度提醒',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.teal,
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 10),
             Text(
-              '${task['title'] ?? ''}',
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              _reminderText(task),
+              style: TextStyle(
+                fontSize: 13,
+                height: 1.5,
+                color: Colors.grey[800],
+              ),
             ),
             const SizedBox(height: 12),
-            _buildInfoRow(
-              Icons.timer_outlined,
-              '倒计时',
-              isDone ? '已完成' : DatabaseHelper.countdownLabel(task['deadline']),
+            Row(
+              children: [
+                FilledButton.icon(
+                  onPressed: _isSplitting ? null : () => _splitSteps(task),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.teal,
+                    foregroundColor: Colors.white,
+                  ),
+                  icon: _isSplitting
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.auto_awesome, size: 18),
+                  label: Text(_isSplitting ? '拆解中…' : '帮我拆解'),
+                ),
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: _isSplitting
+                      ? null
+                      : () {
+                          setState(() {
+                            _reminderHidden = true;
+                          });
+                        },
+                  child: const Text('暂不需要'),
+                ),
+              ],
             ),
-            _buildInfoRow(
-              Icons.event_outlined,
-              '截止时间',
-              '${task['deadline'] ?? ''}',
-            ),
-            _buildInfoRow(Icons.description_outlined, '提交格式', _valueOf(task['submit_format'])),
-            _buildInfoRow(Icons.cloud_upload_outlined, '提交平台', _valueOf(task['submit_platform'])),
-            _buildInfoRow(Icons.notes_outlined, '备注', _valueOf(task['note'])),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildInfoCard(Map<String, dynamic> task, String status) {
+    final isDone = status == DatabaseHelper.statusDone;
+    return _buildCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${task['course'] ?? ''}',
+                  style: const TextStyle(fontSize: 13, color: Colors.grey),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 3,
+                ),
+                decoration: BoxDecoration(
+                  color: (isDone ? Colors.grey : Colors.teal).withValues(
+                    alpha: 0.12,
+                  ),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  status,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: isDone ? Colors.grey[700] : Colors.teal,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '${task['title'] ?? ''}',
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 12),
+          _buildInfoRow(
+            Icons.timer_outlined,
+            '倒计时',
+            isDone ? '已完成' : DatabaseHelper.countdownLabel(task['deadline']),
+          ),
+          _buildInfoRow(
+            Icons.event_outlined,
+            '截止时间',
+            '${task['deadline'] ?? ''}',
+          ),
+          _buildInfoRow(
+            Icons.description_outlined,
+            '提交格式',
+            _valueOf(task['submit_format']),
+          ),
+          _buildInfoRow(
+            Icons.cloud_upload_outlined,
+            '提交平台',
+            _valueOf(task['submit_platform']),
+          ),
+          _buildInfoRow(Icons.notes_outlined, '备注', _valueOf(task['note'])),
+        ],
       ),
     );
   }
@@ -278,105 +463,128 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
   }
 
   Widget _buildActionCard(Map<String, dynamic> task, bool isDone) {
-    return Card(
-      elevation: 0,
-      color: Colors.white,
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: Colors.grey[200]!),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: FilledButton.tonalIcon(
-                    onPressed: _isBusy ? null : () => _editTask(task),
-                    icon: const Icon(Icons.edit_outlined, size: 18),
-                    label: const Text('编辑作业'),
-                  ),
+    return _buildCard(
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: _isBusy ? null : () => _editTask(task),
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  label: const Text('编辑作业'),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: _isBusy ? null : () => _toggleStatus(task),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: isDone ? Colors.grey : Colors.teal,
-                      foregroundColor: Colors.white,
-                    ),
-                    icon: Icon(
-                      isDone ? Icons.replay : Icons.check_circle_outline,
-                      size: 18,
-                    ),
-                    label: Text(isDone ? '恢复进行中' : '标记已完成'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: _isBusy ? null : _deleteTask,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: Colors.red[400],
-                side: BorderSide(color: Colors.red[200]!),
-                minimumSize: const Size.fromHeight(44),
               ),
-              icon: const Icon(Icons.delete_outline, size: 18),
-              label: const Text('删除作业'),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: _isBusy ? null : () => _toggleStatus(task),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: isDone ? Colors.grey : Colors.teal,
+                    foregroundColor: Colors.white,
+                  ),
+                  icon: Icon(
+                    isDone ? Icons.replay : Icons.check_circle_outline,
+                    size: 18,
+                  ),
+                  label: Text(isDone ? '恢复进行中' : '标记已完成'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: _isBusy ? null : _deleteTask,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: Colors.red[400],
+              side: BorderSide(color: Colors.red[200]!),
+              minimumSize: const Size.fromHeight(44),
             ),
-          ],
-        ),
+            icon: const Icon(Icons.delete_outline, size: 18),
+            label: const Text('删除作业'),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildStepsCard(List<Map<String, dynamic>> steps) {
-    return Card(
-      elevation: 0,
-      color: Colors.white,
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: Colors.grey[200]!),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              '进度步骤',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 12),
-            if (steps.isEmpty)
+  Widget _buildStepsCard(
+    Map<String, dynamic> task,
+    List<Map<String, dynamic>> steps,
+  ) {
+    final doneCount = steps
+        .where((step) => (step['is_done'] as num?)?.toInt() == 1)
+        .length;
+    return _buildCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text(
+                '进度步骤',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(width: 8),
               Text(
-                '还没有拆解步骤，可点击下方按钮由 AI 拆解',
-                style: TextStyle(fontSize: 13, color: Colors.grey[600]),
-              )
-            else
-              Column(
+                steps.isEmpty ? '' : '$doneCount/${steps.length}',
+                style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (steps.isEmpty)
+            Text(
+              '还没有拆解步骤，可点击下方按钮由 AI 拆解',
+              style: TextStyle(fontSize: 13, color: Colors.grey[600]),
+            )
+          else
+            Column(
+              children: [
+                for (final step in steps) _buildStepItem(step),
+              ],
+            ),
+          if (_splitError != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.red.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (var i = 0; i < steps.length; i++) ...[
-                    _buildStepItem(steps[i]),
-                    if (i < steps.length - 1) const SizedBox(height: 10),
-                  ],
+                  Text(
+                    'AI拆解失败：$_splitError',
+                    style: TextStyle(fontSize: 12, color: Colors.red[400]),
+                  ),
+                  const SizedBox(height: 8),
+                  FilledButton.tonalIcon(
+                    onPressed: _isSplitting ? null : () => _splitSteps(task),
+                    icon: const Icon(Icons.refresh, size: 18),
+                    label: const Text('重试'),
+                  ),
                 ],
               ),
-            const SizedBox(height: 16),
-            FilledButton.tonalIcon(
-              onPressed: _onAiBreakdown,
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(44),
-              ),
-              icon: const Icon(Icons.auto_awesome, size: 18),
-              label: const Text('AI拆解进度'),
             ),
           ],
-        ),
+          const SizedBox(height: 16),
+          FilledButton.tonalIcon(
+            onPressed: _isSplitting ? null : () => _splitSteps(task),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(44),
+            ),
+            icon: _isSplitting
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.auto_awesome, size: 18),
+            label: Text(_isSplitting ? '正在拆解…' : 'AI拆解进度'),
+          ),
+        ],
       ),
     );
   }
@@ -384,14 +592,13 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
   Widget _buildStepItem(Map<String, dynamic> step) {
     final isDone = (step['is_done'] as num?)?.toInt() == 1;
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Icon(
-          isDone ? Icons.check_circle : Icons.radio_button_unchecked,
-          size: 18,
-          color: isDone ? Colors.teal : Colors.grey[400],
+        Checkbox(
+          value: isDone,
+          activeColor: Colors.teal,
+          onChanged: (_) => _toggleStep(step),
         ),
-        const SizedBox(width: 8),
         Expanded(
           child: Text(
             '${step['step_title'] ?? ''}',

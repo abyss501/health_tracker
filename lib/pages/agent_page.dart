@@ -1,8 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../database_helper.dart';
+import 'homework_detail_page.dart';
 
-/// 进度提醒：汇总近 3 天紧急任务与各任务的步骤完成情况。
+/// 进度提醒：汇总近 3 天紧急任务与所有任务的步骤完成百分比。
 class AgentPage extends StatefulWidget {
   const AgentPage({super.key});
 
@@ -43,6 +44,18 @@ class _AgentPageState extends State<AgentPage> {
     setState(_loadData);
   }
 
+  Future<void> _openDetail(int taskId) async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(builder: (_) => HomeworkDetailPage(taskId: taskId)),
+    );
+    if (!mounted) {
+      return;
+    }
+    if (changed == true) {
+      _reload();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -63,9 +76,41 @@ class _AgentPageState extends State<AgentPage> {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              _buildUrgentSection(data.urgentTasks),
-              const SizedBox(height: 16),
-              _buildProgressSection(data),
+              const Text(
+                '近 3 天紧急 DDL',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 12),
+              if (data.urgentTasks.isEmpty)
+                _buildCard(
+                  child: Text(
+                    '近 3 天没有紧急 DDL',
+                    style: TextStyle(fontSize: 13, color: Colors.grey[600]),
+                  ),
+                )
+              else
+                Column(
+                  children: [
+                    for (final task in data.urgentTasks) ...[
+                      _buildUrgentCard(task),
+                      const SizedBox(height: 12),
+                    ],
+                  ],
+                ),
+              const SizedBox(height: 4),
+              const Text(
+                '任务进度',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 12),
+              Column(
+                children: [
+                  for (final task in data.tasks) ...[
+                    _buildProgressCard(data, task),
+                    const SizedBox(height: 12),
+                  ],
+                ],
+              ),
             ],
           );
         },
@@ -73,7 +118,7 @@ class _AgentPageState extends State<AgentPage> {
     );
   }
 
-  Widget _buildUrgentSection(List<Map<String, dynamic>> urgentTasks) {
+  Widget _buildCard({required Widget child}) {
     return Card(
       elevation: 0,
       color: Colors.white,
@@ -82,112 +127,68 @@ class _AgentPageState extends State<AgentPage> {
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(color: Colors.grey[200]!),
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  Icons.warning_amber_rounded,
-                  size: 20,
-                  color: Colors.orange[700],
-                ),
-                const SizedBox(width: 8),
-                const Text(
-                  '近 3 天紧急 DDL',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (urgentTasks.isEmpty)
-              Text(
-                '近 3 天没有紧急 DDL',
-                style: TextStyle(fontSize: 13, color: Colors.grey[600]),
-              )
-            else
-              Column(
-                children: [
-                  for (var i = 0; i < urgentTasks.length; i++) ...[
-                    _buildUrgentItem(urgentTasks[i]),
-                    if (i < urgentTasks.length - 1) const SizedBox(height: 10),
-                  ],
-                ],
-              ),
-          ],
-        ),
-      ),
+      child: Padding(padding: const EdgeInsets.all(16), child: child),
     );
   }
 
-  Widget _buildUrgentItem(Map<String, dynamic> task) {
+  Widget _buildUrgentCard(Map<String, dynamic> task) {
     final label = DatabaseHelper.countdownLabel(task['deadline']);
     final isOverdue = label == '已逾期';
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(
-          Icons.schedule,
-          size: 18,
-          color: isOverdue ? Colors.red[400] : Colors.orange[700],
+    final id = (task['id'] as num).toInt();
+    return Card(
+      elevation: 0,
+      color: Colors.white,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+          color: (isOverdue ? Colors.red : Colors.orange).withValues(
+            alpha: 0.3,
+          ),
         ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Column(
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => _openDetail(id),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                '${task['course'] ?? ''} · ${task['title'] ?? ''}',
-                style: const TextStyle(fontSize: 14),
+              Icon(
+                isOverdue ? Icons.warning_amber_rounded : Icons.schedule,
+                size: 20,
+                color: isOverdue ? Colors.red[400] : Colors.orange[700],
               ),
-              const SizedBox(height: 2),
-              Text(
-                '${task['deadline'] ?? ''}（$label）',
-                style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${task['course'] ?? ''} · ${task['title'] ?? ''}',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${task['deadline'] ?? ''}（$label）',
+                      style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                    ),
+                  ],
+                ),
               ),
+              Icon(Icons.chevron_right, size: 20, color: Colors.grey[400]),
             ],
           ),
         ),
-      ],
-    );
-  }
-
-  Widget _buildProgressSection(_AgentData data) {
-    return Card(
-      elevation: 0,
-      color: Colors.white,
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: Colors.grey[200]!),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              '任务进度汇总',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 12),
-            Column(
-              children: [
-                for (var i = 0; i < data.tasks.length; i++) ...[
-                  _buildProgressItem(data, data.tasks[i]),
-                  if (i < data.tasks.length - 1) const SizedBox(height: 16),
-                ],
-              ],
-            ),
-          ],
-        ),
       ),
     );
   }
 
-  Widget _buildProgressItem(_AgentData data, Map<String, dynamic> task) {
+  Widget _buildProgressCard(_AgentData data, Map<String, dynamic> task) {
     final id = (task['id'] as num).toInt();
     final steps = data.stepsByTask[id] ?? const <Map<String, dynamic>>[];
     final doneCount = steps
@@ -198,46 +199,79 @@ class _AgentPageState extends State<AgentPage> {
     final status =
         (task['status'] as String?) ?? DatabaseHelper.statusInProgress;
     final isTaskDone = status == DatabaseHelper.statusDone;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                '${task['course'] ?? ''} · ${task['title'] ?? ''}',
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
+    return Card(
+      elevation: 0,
+      color: Colors.white,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: Colors.grey[200]!),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => _openDetail(id),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${task['course'] ?? ''} · ${task['title'] ?? ''}',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    total == 0 ? '未拆解' : '${(progress * 100).round()}%',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: total == 0 ? Colors.grey[500] : Colors.teal,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 6,
+                  backgroundColor: Colors.grey[200],
+                  color: isTaskDone ? Colors.grey[500] : Colors.teal,
                 ),
               ),
-            ),
-            Text(
-              isTaskDone ? '已完成' : DatabaseHelper.countdownLabel(task['deadline']),
-              style: TextStyle(
-                fontSize: 12,
-                color: isTaskDone ? Colors.grey[500] : Colors.teal,
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      total == 0
+                          ? '暂无拆解步骤，进入详情可让 AI 拆解'
+                          : '已完成 $doneCount/$total 步',
+                      style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                    ),
+                  ),
+                  Text(
+                    isTaskDone
+                        ? '已完成'
+                        : DatabaseHelper.countdownLabel(task['deadline']),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: isTaskDone ? Colors.grey[500] : Colors.teal,
+                    ),
+                  ),
+                ],
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(4),
-          child: LinearProgressIndicator(
-            value: progress,
-            minHeight: 6,
-            backgroundColor: Colors.grey[200],
-            color: Colors.teal,
+            ],
           ),
         ),
-        const SizedBox(height: 6),
-        Text(
-          total == 0 ? '暂无拆解步骤' : '步骤完成 $doneCount/$total',
-          style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-        ),
-      ],
+      ),
     );
   }
 

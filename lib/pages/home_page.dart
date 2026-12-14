@@ -112,9 +112,15 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _openImportPdf() async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(builder: (_) => const ImportPdfPage()),
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(builder: (_) => const ImportPdfPage()),
     );
+    if (!mounted) {
+      return;
+    }
+    if (saved == true) {
+      _reload();
+    }
   }
 
   Future<void> _loadSampleTask() async {

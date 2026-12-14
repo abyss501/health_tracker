@@ -195,6 +195,16 @@ class DatabaseHelper {
     );
   }
 
+  /// 仅删除该任务中尚未完成的步骤，保留已完成标记。
+  Future<int> deleteUnfinishedStepsByTask(int taskId) async {
+    final db = await database;
+    return db.delete(
+      'task_steps',
+      where: 'task_id = ? AND is_done = 0',
+      whereArgs: [taskId],
+    );
+  }
+
   // ---------------- 归档文件 ----------------
 
   Future<int> insertFileRecord(Map<String, dynamic> row) async {
