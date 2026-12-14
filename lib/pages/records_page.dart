@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../database_helper.dart';
+import 'add_diet_page.dart';
+import 'add_exercise_page.dart';
+import 'add_sleep_page.dart';
 
 /// 记录页：饮食 / 运动 / 睡眠三个 Tab 的完整记录列表。
 class RecordsPage extends StatefulWidget {
@@ -21,13 +24,21 @@ class _RecordsPageState extends State<RecordsPage>
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
+    _tabController.addListener(_handleTabChange);
     _loadData();
   }
 
   @override
   void dispose() {
+    _tabController.removeListener(_handleTabChange);
     _tabController.dispose();
     super.dispose();
+  }
+
+  void _handleTabChange() {
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   void _loadData() {
@@ -39,6 +50,91 @@ class _RecordsPageState extends State<RecordsPage>
 
   void _reload() {
     setState(_loadData);
+  }
+
+  Future<void> _openAddPage() async {
+    final Widget addPage;
+    switch (_tabController.index) {
+      case 0:
+        addPage = const AddDietPage();
+      case 1:
+        addPage = const AddExercisePage();
+      default:
+        addPage = const AddSleepPage();
+    }
+
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(builder: (_) => addPage),
+    );
+    if (!mounted || saved != true) {
+      return;
+    }
+    _reload();
+  }
+
+  Future<void> _confirmDelete({
+    required int id,
+    required String name,
+    required Future<int> Function(int id) deleteRecord,
+  }) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('删除记录'),
+        content: Text('确定删除“$name”这条记录吗？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.red,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+
+    try {
+      await deleteRecord(id);
+      if (!mounted) {
+        return;
+      }
+      _reload();
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('记录已删除')));
+    } catch (e) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('删除失败：$e')));
+    }
+  }
+
+  Widget _buildDeleteButton({
+    required int id,
+    required String name,
+    required Future<int> Function(int id) deleteRecord,
+  }) {
+    return IconButton(
+      onPressed: () => _confirmDelete(
+        id: id,
+        name: name,
+        deleteRecord: deleteRecord,
+      ),
+      icon: Icon(Icons.delete_outline, color: Colors.red[400]),
+      tooltip: '删除',
+    );
   }
 
   String _text(Object? value) => value?.toString() ?? '';
@@ -77,23 +173,30 @@ class _RecordsPageState extends State<RecordsPage>
         children: [
           _buildRecordList(
             future: _dietFuture,
-            emptyMessage: '暂无饮食记录',
-            emptyHint: '去首页添加第一笔饮食吧',
+            emptyMessage: '还没有饮食记录，点右下角添加',
+            emptyHint: '保存后会显示在这里',
             tileBuilder: _buildDietTile,
           ),
           _buildRecordList(
             future: _exerciseFuture,
-            emptyMessage: '暂无运动记录',
-            emptyHint: '去首页添加第一笔运动吧',
+            emptyMessage: '还没有运动记录，点右下角添加',
+            emptyHint: '保存后会显示在这里',
             tileBuilder: _buildExerciseTile,
           ),
           _buildRecordList(
             future: _sleepFuture,
-            emptyMessage: '暂无睡眠记录',
-            emptyHint: '去首页添加第一笔睡眠吧',
+            emptyMessage: '还没有睡眠记录，点右下角添加',
+            emptyHint: '保存后会显示在这里',
             tileBuilder: _buildSleepTile,
           ),
         ],
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: _openAddPage,
+        backgroundColor: Colors.teal,
+        foregroundColor: Colors.white,
+        tooltip: '添加记录',
+        child: const Icon(Icons.add),
       ),
     );
   }
@@ -111,14 +214,14 @@ class _RecordsPageState extends State<RecordsPage>
           return const Center(child: CircularProgressIndicator());
         }
         if (snapshot.hasError) {
-          return _buildErrorView('记录加载失败');
+          return _buildErrorView('记录加载失败：${snapshot.error}');
         }
         final rows = snapshot.data ?? const <Map<String, dynamic>>[];
         if (rows.isEmpty) {
           return _buildEmptyView(emptyMessage, emptyHint);
         }
         return ListView.builder(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
           itemCount: rows.length,
           itemBuilder: (context, index) => Card(
             elevation: 0,
@@ -149,6 +252,7 @@ class _RecordsPageState extends State<RecordsPage>
   }
 
   Widget _buildDietTile(Map<String, dynamic> row) {
+    final id = (row['id'] as num).toInt();
     final calories = (row['calories'] as num?)?.toInt() ?? 0;
     return ListTile(
       leading: _buildTileIcon(Icons.restaurant_menu, Colors.orange),
@@ -160,15 +264,28 @@ class _RecordsPageState extends State<RecordsPage>
         '${_mealName(row['meal_type'])} · ${_text(row['record_date'])}',
         style: TextStyle(fontSize: 12, color: Colors.grey[600]),
       ),
-      trailing: Text(
-        '$calories 千卡',
-        style:
-            const TextStyle(color: Colors.teal, fontWeight: FontWeight.w600),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '$calories 千卡',
+            style: const TextStyle(
+              color: Colors.teal,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          _buildDeleteButton(
+            id: id,
+            name: _text(row['food_name']),
+            deleteRecord: DatabaseHelper.instance.deleteDietRecord,
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildExerciseTile(Map<String, dynamic> row) {
+    final id = (row['id'] as num).toInt();
     final minutes = (row['duration_minutes'] as num?)?.toInt() ?? 0;
     final burned = (row['calories_burned'] as num?)?.toInt() ?? 0;
     return ListTile(
@@ -181,25 +298,41 @@ class _RecordsPageState extends State<RecordsPage>
         '${_text(row['record_date'])} · 消耗 $burned 千卡',
         style: TextStyle(fontSize: 12, color: Colors.grey[600]),
       ),
-      trailing: Text(
-        '$minutes 分钟',
-        style:
-            const TextStyle(color: Colors.teal, fontWeight: FontWeight.w600),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '$minutes 分钟',
+            style: const TextStyle(
+              color: Colors.teal,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          _buildDeleteButton(
+            id: id,
+            name: _text(row['exercise_name']),
+            deleteRecord: DatabaseHelper.instance.deleteExerciseRecord,
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildSleepTile(Map<String, dynamic> row) {
+    final id = (row['id'] as num).toInt();
     final hours = (row['sleep_hours'] as num?)?.toDouble() ?? 0;
+    final title = '睡眠 ${_formatHours(hours)} 小时';
     return ListTile(
       leading: _buildTileIcon(Icons.bedtime, Colors.indigo),
-      title: Text(
-        '睡眠 ${_formatHours(hours)} 小时',
-        style: const TextStyle(fontWeight: FontWeight.w600),
-      ),
+      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
       subtitle: Text(
         '${_text(row['quality'])} · ${_text(row['record_date'])}',
         style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+      ),
+      trailing: _buildDeleteButton(
+        id: id,
+        name: title,
+        deleteRecord: DatabaseHelper.instance.deleteSleepRecord,
       ),
     );
   }

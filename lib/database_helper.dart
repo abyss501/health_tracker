@@ -83,7 +83,10 @@ class DatabaseHelper {
 
   Future<List<Map<String, dynamic>>> queryAllDietRecords() async {
     final db = await database;
-    return db.query('diet_records', orderBy: 'id DESC');
+    return db.query(
+      'diet_records',
+      orderBy: 'record_date DESC, created_at DESC',
+    );
   }
 
   Future<List<Map<String, dynamic>>> queryDietRecordsByDate(
@@ -125,7 +128,10 @@ class DatabaseHelper {
 
   Future<List<Map<String, dynamic>>> queryAllExerciseRecords() async {
     final db = await database;
-    return db.query('exercise_records', orderBy: 'id DESC');
+    return db.query(
+      'exercise_records',
+      orderBy: 'record_date DESC, created_at DESC',
+    );
   }
 
   Future<List<Map<String, dynamic>>> queryExerciseRecordsByDate(
@@ -167,7 +173,10 @@ class DatabaseHelper {
 
   Future<List<Map<String, dynamic>>> queryAllSleepRecords() async {
     final db = await database;
-    return db.query('sleep_records', orderBy: 'id DESC');
+    return db.query(
+      'sleep_records',
+      orderBy: 'record_date DESC, created_at DESC',
+    );
   }
 
   Future<List<Map<String, dynamic>>> querySleepRecordsByDate(

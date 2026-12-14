@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../database_helper.dart';
+import 'add_diet_page.dart';
+import 'add_exercise_page.dart';
 
 /// 首页：问候语、今日摘要、快捷入口与最近饮食记录。
 class HomePage extends StatefulWidget {
@@ -33,6 +35,16 @@ class _HomePageState extends State<HomePage> {
 
   void _reload() {
     setState(_loadData);
+  }
+
+  Future<void> _openAddPage(Widget addPage) async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(builder: (_) => addPage),
+    );
+    if (!mounted || saved != true) {
+      return;
+    }
+    _reload();
   }
 
   String _greeting() {
@@ -230,7 +242,7 @@ class _HomePageState extends State<HomePage> {
             icon: Icons.restaurant,
             color: Colors.orange,
             label: '添加饮食',
-            onTap: () => widget.onGoTab(1),
+            onTap: () => _openAddPage(const AddDietPage()),
           ),
         ),
         const SizedBox(width: 10),
@@ -239,7 +251,7 @@ class _HomePageState extends State<HomePage> {
             icon: Icons.directions_run,
             color: Colors.blue,
             label: '添加运动',
-            onTap: () => widget.onGoTab(1),
+            onTap: () => _openAddPage(const AddExercisePage()),
           ),
         ),
         const SizedBox(width: 10),
