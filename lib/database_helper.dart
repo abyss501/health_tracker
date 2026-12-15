@@ -1,10 +1,12 @@
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
-/// 大作业进度与文件管家的本地 SQLite 单例。
+/// 《个人事务与作业管家》的本地 SQLite 单例。
 ///
-/// 负责作业任务、任务步骤、归档文件三张表的读写。
-/// 数据库异常一律向上抛出，由调用方决定如何提示用户。
+/// 管理六张表：homework_tasks（作业任务）、task_steps（任务步骤）、
+/// file_records（归档文件）、task_materials（任务材料）、
+/// user_preferences（用户偏好）、undo_records（撤销记录）。
+/// 数据库异常一律向上抛出，由调用方负责提示用户。
 class DatabaseHelper {
   DatabaseHelper._internal();
 
@@ -16,7 +18,7 @@ class DatabaseHelper {
   /// 获取单例实例（与 [DatabaseHelper()] 等价）。
   static DatabaseHelper get instance => _instance;
 
-  static const String _databaseName = 'homework_agent.db';
+  static const String _databaseName = 'personal_agent.db';
   static const int _databaseVersion = 1;
 
   /// 任务状态：进行中。
@@ -27,6 +29,18 @@ class DatabaseHelper {
 
   /// 紧急任务的时间窗口：截止时间在 3 天以内。
   static const Duration urgentWindow = Duration(days: 3);
+
+  /// 默认偏好：起床时间。
+  static const String defaultWakeTime = '07:30';
+
+  /// 默认偏好：睡觉时间。
+  static const String defaultSleepTime = '23:30';
+
+  /// 默认偏好：每天最多事务数。
+  static const int defaultMaxTasksPerDay = 3;
+
+  /// 默认偏好：两项事务之间的缓冲分钟数。
+  static const int defaultBufferMinutes = 60;
 
   Database? _database;
 
@@ -48,6 +62,7 @@ class DatabaseHelper {
       dbPath,
       version: _databaseVersion,
       onCreate: _onCreate,
+      onUpgrade: _onUpgrade,
     );
   }
 
@@ -62,6 +77,9 @@ class DatabaseHelper {
         submit_platform TEXT,
         note TEXT,
         status TEXT DEFAULT '进行中',
+        type TEXT DEFAULT '作业',
+        priority TEXT DEFAULT '中',
+        location TEXT DEFAULT '',
         created_at TEXT
       )
     ''');
@@ -86,6 +104,48 @@ class DatabaseHelper {
         created_at TEXT
       )
     ''');
+    await db.execute('''
+      CREATE TABLE task_materials (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id INTEGER,
+        material_name TEXT,
+        is_ready INTEGER DEFAULT 0,
+        created_at TEXT
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE user_preferences (
+        id INTEGER PRIMARY KEY,
+        wake_time TEXT DEFAULT '07:30',
+        sleep_time TEXT DEFAULT '23:30',
+        max_tasks_per_day INTEGER DEFAULT 3,
+        buffer_minutes INTEGER DEFAULT 60,
+        updated_at TEXT
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE undo_records (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        action_type TEXT,
+        snapshot_json TEXT,
+        created_at TEXT
+      )
+    ''');
+  }
+
+  /// 升级时重建全部表，保证旧版本数据库也能正常读写。
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    for (final table in <String>[
+      'homework_tasks',
+      'task_steps',
+      'file_records',
+      'task_materials',
+      'user_preferences',
+      'undo_records',
+    ]) {
+      await db.execute('DROP TABLE IF EXISTS $table');
+    }
+    await _onCreate(db, newVersion);
   }
 
   // ---------------- 作业任务 ----------------
@@ -122,12 +182,17 @@ class DatabaseHelper {
     );
   }
 
-  /// 删除作业任务，同时删除该任务下的所有进度步骤。
+  /// 删除作业任务，同时删除该任务下的所有进度步骤与材料清单。
   Future<int> deleteTask(int id) async {
     final db = await database;
     return db.transaction((txn) async {
       await txn.delete(
         'task_steps',
+        where: 'task_id = ?',
+        whereArgs: [id],
+      );
+      await txn.delete(
+        'task_materials',
         where: 'task_id = ?',
         whereArgs: [id],
       );
@@ -205,6 +270,42 @@ class DatabaseHelper {
     );
   }
 
+  // ---------------- 任务材料 ----------------
+
+  Future<int> insertMaterial(Map<String, dynamic> row) async {
+    final db = await database;
+    return db.insert('task_materials', row);
+  }
+
+  Future<List<Map<String, dynamic>>> queryMaterialsByTask(int taskId) async {
+    final db = await database;
+    return db.query(
+      'task_materials',
+      where: 'task_id = ?',
+      whereArgs: [taskId],
+      orderBy: 'id ASC',
+    );
+  }
+
+  Future<int> updateMaterialReady(int id, bool isReady) async {
+    final db = await database;
+    return db.update(
+      'task_materials',
+      <String, dynamic>{'is_ready': isReady ? 1 : 0},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<int> deleteMaterialsByTask(int taskId) async {
+    final db = await database;
+    return db.delete(
+      'task_materials',
+      where: 'task_id = ?',
+      whereArgs: [taskId],
+    );
+  }
+
   // ---------------- 归档文件 ----------------
 
   Future<int> insertFileRecord(Map<String, dynamic> row) async {
@@ -221,6 +322,83 @@ class DatabaseHelper {
     final db = await database;
     return db.delete(
       'file_records',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  // ---------------- 用户偏好 ----------------
+
+  /// 读取偏好；首次使用时插入默认偏好并返回。
+  Future<Map<String, dynamic>> getUserPreferences() async {
+    final db = await database;
+    final rows = await db.query(
+      'user_preferences',
+      where: 'id = ?',
+      whereArgs: [1],
+      limit: 1,
+    );
+    if (rows.isNotEmpty) {
+      return rows.first;
+    }
+    final defaults = <String, dynamic>{
+      'id': 1,
+      'wake_time': defaultWakeTime,
+      'sleep_time': defaultSleepTime,
+      'max_tasks_per_day': defaultMaxTasksPerDay,
+      'buffer_minutes': defaultBufferMinutes,
+      'updated_at': DateTime.now().toIso8601String(),
+    };
+    await db.insert('user_preferences', defaults);
+    return defaults;
+  }
+
+  /// 保存偏好：已存在则更新，否则插入。
+  Future<void> saveUserPreferences(Map<String, dynamic> row) async {
+    final db = await database;
+    final data = <String, dynamic>{
+      'id': 1,
+      'wake_time': (row['wake_time'] as String?) ?? defaultWakeTime,
+      'sleep_time': (row['sleep_time'] as String?) ?? defaultSleepTime,
+      'max_tasks_per_day':
+          (row['max_tasks_per_day'] as num?)?.toInt() ?? defaultMaxTasksPerDay,
+      'buffer_minutes':
+          (row['buffer_minutes'] as num?)?.toInt() ?? defaultBufferMinutes,
+      'updated_at': DateTime.now().toIso8601String(),
+    };
+    final count = await db.update(
+      'user_preferences',
+      data,
+      where: 'id = ?',
+      whereArgs: [1],
+    );
+    if (count == 0) {
+      await db.insert('user_preferences', data);
+    }
+  }
+
+  // ---------------- 撤销记录 ----------------
+
+  Future<int> insertUndoRecord(Map<String, dynamic> row) async {
+    final db = await database;
+    return db.insert('undo_records', row);
+  }
+
+  /// 取最近一条撤销记录，没有则返回 null。
+  Future<Map<String, dynamic>?> getLatestUndoRecord() async {
+    final db = await database;
+    final rows = await db.query(
+      'undo_records',
+      orderBy: 'id DESC',
+      limit: 1,
+    );
+    return rows.isEmpty ? null : rows.first;
+  }
+
+  Future<int> deleteUndoRecord(int id) async {
+    final db = await database;
+    return db.delete(
+      'undo_records',
       where: 'id = ?',
       whereArgs: [id],
     );
@@ -269,7 +447,7 @@ class DatabaseHelper {
     return DateTime.tryParse(text);
   }
 
-  /// 距离截止时间的天数（按 24 小时向上取整）；已逾期返回 0 或负数，无法解析返回 null。
+  /// 距离截止时间的天数（按 24 小时向上取整）；已逾期返回负数，无法解析返回 null。
   static int? daysLeft(Object? deadline) {
     final time = parseDateTime(deadline);
     if (time == null) {

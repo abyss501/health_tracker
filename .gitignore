@@ -47,5 +47,9 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
+# Gradle / Kotlin local caches
+.gradle/
+.kotlin/
+
 # Local API secrets
 lib/secrets.dart

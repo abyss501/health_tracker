@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../database_helper.dart';
 import 'homework_detail_page.dart';
 
-/// 进度提醒：汇总近 3 天紧急任务与所有任务的步骤完成百分比。
+/// 进度提醒：未来7天事务按日期分组、紧急任务与步骤进度百分比。
 class AgentPage extends StatefulWidget {
   const AgentPage({super.key});
 
@@ -11,47 +11,136 @@ class AgentPage extends StatefulWidget {
   State<AgentPage> createState() => _AgentPageState();
 }
 
+class _ScheduleTask {
+  _ScheduleTask({
+    required this.task,
+    required this.stepDone,
+    required this.stepTotal,
+  });
+
+  final Map<String, dynamic> task;
+  final int stepDone;
+  final int stepTotal;
+
+  double get progress => stepTotal == 0 ? 0 : stepDone / stepTotal;
+}
+
+class _DayGroup {
+  _DayGroup({required this.date, required this.label, required this.tasks});
+
+  final DateTime date;
+  final String label;
+  final List<_ScheduleTask> tasks;
+}
+
+class _ScheduleData {
+  _ScheduleData({required this.groups, required this.urgent});
+
+  final List<_DayGroup> groups;
+  final List<Map<String, dynamic>> urgent;
+}
+
 class _AgentPageState extends State<AgentPage> {
-  late Future<_AgentData> _agentFuture;
+  late Future<_ScheduleData> _scheduleFuture;
+  int _reloadKey = 0;
 
   @override
   void initState() {
     super.initState();
-    _loadData();
-  }
-
-  void _loadData() {
-    _agentFuture = _fetchData();
-  }
-
-  Future<_AgentData> _fetchData() async {
-    final helper = DatabaseHelper.instance;
-    final tasks = await helper.queryAllTasks();
-    final urgentTasks = await helper.getUrgentTasks();
-    final stepsByTask = <int, List<Map<String, dynamic>>>{};
-    for (final task in tasks) {
-      final id = (task['id'] as num).toInt();
-      stepsByTask[id] = await helper.queryStepsByTask(id);
-    }
-    return _AgentData(
-      tasks: tasks,
-      urgentTasks: urgentTasks,
-      stepsByTask: stepsByTask,
-    );
+    _scheduleFuture = _loadSchedule();
   }
 
   void _reload() {
-    setState(_loadData);
+    setState(() {
+      _reloadKey++;
+      _scheduleFuture = _loadSchedule();
+    });
   }
 
-  Future<void> _openDetail(int taskId) async {
-    final changed = await Navigator.of(context).push<bool>(
-      MaterialPageRoute<bool>(builder: (_) => HomeworkDetailPage(taskId: taskId)),
-    );
-    if (!mounted) {
-      return;
+  Future<_ScheduleData> _loadSchedule() async {
+    final tasks = await DatabaseHelper.instance.queryAllTasks();
+    final urgent = await DatabaseHelper.instance.getUrgentTasks();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final end = today.add(const Duration(days: 7));
+
+    final stepTotal = <int, int>{};
+    final stepDone = <int, int>{};
+    final byDate = <DateTime, List<Map<String, dynamic>>>{};
+    for (final task in tasks) {
+      final id = (task['id'] as num).toInt();
+      final steps = await DatabaseHelper.instance.queryStepsByTask(id);
+      stepTotal[id] = steps.length;
+      stepDone[id] =
+          steps.where((s) => (s['is_done'] as num? ?? 0) == 1).length;
+      final deadline = DatabaseHelper.parseDateTime(task['deadline']);
+      if (deadline == null) {
+        continue;
+      }
+      final date = DateTime(deadline.year, deadline.month, deadline.day);
+      if (date.isBefore(today) || !date.isBefore(end)) {
+        continue;
+      }
+      byDate.putIfAbsent(date, () => <Map<String, dynamic>>[]).add(task);
     }
-    if (changed == true) {
+
+    final dates = byDate.keys.toList()..sort();
+    final groups = <_DayGroup>[];
+    for (final date in dates) {
+      final dayTasks = byDate[date]!
+        ..sort(
+          (a, b) => '${a['deadline']}'.compareTo('${b['deadline']}'),
+        );
+      groups.add(
+        _DayGroup(
+          date: date,
+          label: _labelFor(date, now),
+          tasks: dayTasks
+              .map(
+                (task) => _ScheduleTask(
+                  task: task,
+                  stepDone: stepDone[(task['id'] as num).toInt()] ?? 0,
+                  stepTotal: stepTotal[(task['id'] as num).toInt()] ?? 0,
+                ),
+              )
+              .toList(),
+        ),
+      );
+    }
+    return _ScheduleData(groups: groups, urgent: urgent);
+  }
+
+  static const List<String> _weekdayNames = <String>[
+    '周一',
+    '周二',
+    '周三',
+    '周四',
+    '周五',
+    '周六',
+    '周日',
+  ];
+
+  String _labelFor(DateTime date, DateTime now) {
+    final today = DateTime(now.year, now.month, now.day);
+    final diff = date.difference(today).inDays;
+    final dateText =
+        '${date.month}月${date.day}日 ${_weekdayNames[date.weekday - 1]}';
+    if (diff == 0) {
+      return '今天 · $dateText';
+    }
+    if (diff == 1) {
+      return '明天 · $dateText';
+    }
+    return dateText;
+  }
+
+  Future<void> _openTask(int taskId) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => HomeworkDetailPage(taskId: taskId),
+      ),
+    );
+    if (mounted) {
       _reload();
     }
   }
@@ -60,61 +149,78 @@ class _AgentPageState extends State<AgentPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('进度提醒')),
-      body: FutureBuilder<_AgentData>(
-        future: _agentFuture,
+      body: FutureBuilder<_ScheduleData>(
+        key: ValueKey<int>(_reloadKey),
+        future: _scheduleFuture,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
           if (snapshot.hasError) {
-            return _buildErrorView('进度提醒加载失败：${snapshot.error}');
+            return _buildErrorView('${snapshot.error}');
           }
-          final data = snapshot.data;
-          if (data == null || data.tasks.isEmpty) {
-            return _buildEmptyView();
-          }
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              const Text(
-                '近 3 天紧急 DDL',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 12),
-              if (data.urgentTasks.isEmpty)
-                _buildCard(
-                  child: Text(
-                    '近 3 天没有紧急 DDL',
-                    style: TextStyle(fontSize: 13, color: Colors.grey[600]),
-                  ),
-                )
-              else
-                Column(
-                  children: [
-                    for (final task in data.urgentTasks) ...[
-                      _buildUrgentCard(task),
-                      const SizedBox(height: 12),
-                    ],
-                  ],
-                ),
-              const SizedBox(height: 4),
-              const Text(
-                '任务进度',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 12),
-              Column(
-                children: [
-                  for (final task in data.tasks) ...[
-                    _buildProgressCard(data, task),
-                    const SizedBox(height: 12),
-                  ],
-                ],
-              ),
-            ],
-          );
+          return _buildBody(snapshot.data!);
         },
       ),
+    );
+  }
+
+  Widget _buildErrorView(String message) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.error_outline, size: 48, color: Colors.red[400]),
+            const SizedBox(height: 12),
+            Text(
+              '加载失败：$message',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13, color: Colors.grey[700]),
+            ),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: _reload,
+              icon: const Icon(Icons.refresh, size: 18),
+              label: const Text('重试'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody(_ScheduleData data) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        if (data.urgent.isNotEmpty) ...[
+          const Text(
+            '紧急提醒（3天内截止）',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 12),
+          for (var i = 0; i < data.urgent.length; i++) ...[
+            _buildUrgentCard(data.urgent[i]),
+            if (i < data.urgent.length - 1) const SizedBox(height: 10),
+          ],
+          const SizedBox(height: 24),
+        ],
+        if (data.groups.isEmpty)
+          _buildEmptyView()
+        else ...[
+          const Text(
+            '未来7天日程',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 12),
+          for (var i = 0; i < data.groups.length; i++) ...[
+            _buildGroup(data.groups[i]),
+            if (i < data.groups.length - 1) const SizedBox(height: 16),
+          ],
+        ],
+      ],
     );
   }
 
@@ -132,214 +238,156 @@ class _AgentPageState extends State<AgentPage> {
   }
 
   Widget _buildUrgentCard(Map<String, dynamic> task) {
-    final label = DatabaseHelper.countdownLabel(task['deadline']);
-    final isOverdue = label == '已逾期';
-    final id = (task['id'] as num).toInt();
-    return Card(
-      elevation: 0,
-      color: Colors.white,
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(
-          color: (isOverdue ? Colors.red : Colors.orange).withValues(
-            alpha: 0.3,
-          ),
-        ),
-      ),
+    final course = ((task['course'] as String?) ?? '').trim();
+    final title = ((task['title'] as String?) ?? '').trim();
+    return _buildCard(
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
-        onTap: () => _openDetail(id),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(
-                isOverdue ? Icons.warning_amber_rounded : Icons.schedule,
-                size: 20,
-                color: isOverdue ? Colors.red[400] : Colors.orange[700],
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${task['course'] ?? ''} · ${task['title'] ?? ''}',
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${task['deadline'] ?? ''}（$label）',
-                      style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-                    ),
-                  ],
-                ),
-              ),
-              Icon(Icons.chevron_right, size: 20, color: Colors.grey[400]),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildProgressCard(_AgentData data, Map<String, dynamic> task) {
-    final id = (task['id'] as num).toInt();
-    final steps = data.stepsByTask[id] ?? const <Map<String, dynamic>>[];
-    final doneCount = steps
-        .where((step) => (step['is_done'] as num?)?.toInt() == 1)
-        .length;
-    final total = steps.length;
-    final progress = total == 0 ? 0.0 : doneCount / total;
-    final status =
-        (task['status'] as String?) ?? DatabaseHelper.statusInProgress;
-    final isTaskDone = status == DatabaseHelper.statusDone;
-    return Card(
-      elevation: 0,
-      color: Colors.white,
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: Colors.grey[200]!),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: () => _openDetail(id),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${task['course'] ?? ''} · ${task['title'] ?? ''}',
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  Text(
-                    total == 0 ? '未拆解' : '${(progress * 100).round()}%',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: total == 0 ? Colors.grey[500] : Colors.teal,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: LinearProgressIndicator(
-                  value: progress,
-                  minHeight: 6,
-                  backgroundColor: Colors.grey[200],
-                  color: isTaskDone ? Colors.grey[500] : Colors.teal,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      total == 0
-                          ? '暂无拆解步骤，进入详情可让 AI 拆解'
-                          : '已完成 $doneCount/$total 步',
-                      style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-                    ),
-                  ),
-                  Text(
-                    isTaskDone
-                        ? '已完成'
-                        : DatabaseHelper.countdownLabel(task['deadline']),
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: isTaskDone ? Colors.grey[500] : Colors.teal,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildEmptyView() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        onTap: () => _openTask((task['id'] as num).toInt()),
+        child: Row(
           children: [
-            Icon(
-              Icons.notifications_none_outlined,
-              size: 56,
-              color: Colors.grey[400],
+            Icon(Icons.notifications_active, size: 20, color: Colors.red[400]),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                '${course.isEmpty ? title : '$course · $title'} · '
+                '${DatabaseHelper.countdownLabel(task['deadline'])}',
+                style: const TextStyle(fontSize: 13),
+              ),
             ),
-            const SizedBox(height: 12),
-            const Text(
-              '暂无进度提醒',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              '先在作业看板添加作业，这里会显示紧急 DDL 与步骤进度',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: Colors.grey[600]),
-            ),
+            Icon(Icons.chevron_right, size: 18, color: Colors.grey[400]),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildErrorView(String message) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.error_outline, size: 56, color: Colors.red[300]),
-          const SizedBox(height: 12),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Text(
-              message,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.grey[700]),
+  Widget _buildGroup(_DayGroup group) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '${group.label}（${group.tasks.length}）',
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 10),
+        for (var i = 0; i < group.tasks.length; i++) ...[
+          _buildTaskCard(group.tasks[i]),
+          if (i < group.tasks.length - 1) const SizedBox(height: 10),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildTaskCard(_ScheduleTask scheduleTask) {
+    final task = scheduleTask.task;
+    final course = ((task['course'] as String?) ?? '').trim();
+    final title = ((task['title'] as String?) ?? '').trim();
+    final done = task['status'] == DatabaseHelper.statusDone;
+    final deadline = DatabaseHelper.parseDateTime(task['deadline']);
+    final timeText = deadline == null
+        ? '未设置'
+        : '${deadline.hour.toString().padLeft(2, '0')}:'
+            '${deadline.minute.toString().padLeft(2, '0')}';
+    return _buildCard(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => _openTask((task['id'] as num).toInt()),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  timeText,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: done ? Colors.grey[500] : Colors.teal,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: Colors.teal.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    '${task['type'] ?? '作业'}',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.teal,
+                    ),
+                  ),
+                ),
+                if (done) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    '已完成',
+                    style: TextStyle(fontSize: 12, color: Colors.grey[500]),
+                  ),
+                ],
+                const Spacer(),
+                Icon(Icons.chevron_right, size: 18, color: Colors.grey[400]),
+              ],
             ),
-          ),
-          const SizedBox(height: 8),
-          FilledButton.tonalIcon(
-            onPressed: _reload,
-            icon: const Icon(Icons.refresh, size: 18),
-            label: const Text('重试'),
+            const SizedBox(height: 8),
+            Text(
+              course.isEmpty ? title : '$course · $title',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                decoration: done ? TextDecoration.lineThrough : null,
+                color: done ? Colors.grey[500] : Colors.black,
+              ),
+            ),
+            if (scheduleTask.stepTotal > 0) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: LinearProgressIndicator(
+                      value: scheduleTask.progress,
+                      backgroundColor: Colors.grey[200],
+                      color: done ? Colors.grey[400] : Colors.teal,
+                      minHeight: 6,
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    '步骤 ${(scheduleTask.stepDone * 100 / scheduleTask.stepTotal).round()}%',
+                    style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyView() {
+    return _buildCard(
+      child: Column(
+        children: [
+          Icon(Icons.event_available, size: 48, color: Colors.grey[400]),
+          const SizedBox(height: 12),
+          Text(
+            '未来7天没有安排事务\n去首页粘贴通知或手动添加吧',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.6,
+              color: Colors.grey[700],
+            ),
           ),
         ],
       ),
     );
   }
-}
-
-/// 进度提醒页面的聚合数据。
-class _AgentData {
-  const _AgentData({
-    required this.tasks,
-    required this.urgentTasks,
-    required this.stepsByTask,
-  });
-
-  final List<Map<String, dynamic>> tasks;
-  final List<Map<String, dynamic>> urgentTasks;
-  final Map<int, List<Map<String, dynamic>>> stepsByTask;
 }

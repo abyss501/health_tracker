@@ -111,7 +111,10 @@ class _FilesPageState extends State<FilesPage> {
       _suggestions = <Map<String, dynamic>>[];
     });
     try {
-      final files = await FilePicker.pickFiles();
+      final files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: <String>['pdf', 'docx', 'pptx', 'txt'],
+      );
       if (files.isEmpty) {
         if (!mounted) {
           return;
@@ -152,86 +155,6 @@ class _FilesPageState extends State<FilesPage> {
       setState(() {
         _isScanning = false;
         _scanError = '选择文件失败：${_errorMessage(e)}';
-      });
-    }
-  }
-
-  Future<void> _scanDirectory() async {
-    if (_isBusy) {
-      return;
-    }
-    setState(() {
-      _isScanning = true;
-      _scanError = null;
-      _aiError = null;
-      _archiveError = null;
-      _suggestions = <Map<String, dynamic>>[];
-    });
-    try {
-      final directoryUri = await FilePicker.pickDirectory();
-      if (directoryUri == null) {
-        if (!mounted) {
-          return;
-        }
-        setState(() {
-          _isScanning = false;
-        });
-        return;
-      }
-      if (directoryUri.scheme != 'file') {
-        throw Exception('该目录无法直接读取，请改用「扫描本地作业文件」选择文件');
-      }
-      final directory = Directory(directoryUri.toFilePath());
-      if (!await directory.exists()) {
-        throw Exception('目录不存在或无法访问');
-      }
-      final entities = await directory.list(followLinks: false).toList();
-      final picked = <_PickedFile>[];
-      for (final entity in entities) {
-        if (entity is! File) {
-          continue;
-        }
-        final name = p.basename(entity.path);
-        if (name.startsWith('.')) {
-          continue;
-        }
-        var size = 0;
-        try {
-          size = await entity.length();
-        } catch (_) {
-          size = 0;
-        }
-        picked.add(
-          _PickedFile(
-            name: name,
-            extension: p.extension(name).replaceFirst('.', '').toLowerCase(),
-            size: size,
-            readBytes: entity.readAsBytes,
-          ),
-        );
-      }
-      if (!mounted) {
-        return;
-      }
-      if (picked.isEmpty) {
-        setState(() {
-          _isScanning = false;
-          _scanError = '该文件夹中没有可归档的文件';
-        });
-        return;
-      }
-      setState(() {
-        _isScanning = false;
-        _picked = picked;
-      });
-      _showMessage('已扫描到 ${picked.length} 个文件');
-    } catch (e) {
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _isScanning = false;
-        _scanError = '无法访问该文件夹：${_errorMessage(e)}';
       });
     }
   }
@@ -548,7 +471,7 @@ class _FilesPageState extends State<FilesPage> {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              '选择本地作业文件或文件夹，AI识别课程与作业并生成规范文件名，归档到应用本地目录',
+              '选择本地作业文件（PDF/DOCX/PPTX/TXT），AI识别课程与作业并生成规范文件名，归档到应用本地目录',
               style: TextStyle(
                 fontSize: 13,
                 height: 1.5,
@@ -573,15 +496,6 @@ class _FilesPageState extends State<FilesPage> {
           ),
           icon: const Icon(Icons.document_scanner_outlined),
           label: const Text('扫描本地作业文件'),
-        ),
-        const SizedBox(height: 12),
-        OutlinedButton.icon(
-          onPressed: _isBusy ? null : _scanDirectory,
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size.fromHeight(44),
-          ),
-          icon: const Icon(Icons.folder_open, size: 18),
-          label: const Text('选择文件夹扫描'),
         ),
       ],
     );

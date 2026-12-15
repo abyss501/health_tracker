@@ -2,11 +2,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../database_helper.dart';
 
-/// 手动添加或编辑作业。
+/// 手动添加/编辑事务页面。
 class AddHomeworkPage extends StatefulWidget {
   const AddHomeworkPage({super.key, this.task});
 
-  /// 传入任务表示编辑，为空表示新增。
+  /// 传入已有任务表示编辑模式。
   final Map<String, dynamic>? task;
 
   @override
@@ -14,15 +14,21 @@ class AddHomeworkPage extends StatefulWidget {
 }
 
 class _AddHomeworkPageState extends State<AddHomeworkPage> {
-  final TextEditingController _courseController = TextEditingController();
-  final TextEditingController _titleController = TextEditingController();
-  final TextEditingController _formatController = TextEditingController();
-  final TextEditingController _platformController = TextEditingController();
-  final TextEditingController _noteController = TextEditingController();
-  final TextEditingController _deadlineController = TextEditingController();
+  late final TextEditingController _courseController;
+  late final TextEditingController _titleController;
+  late final TextEditingController _locationController;
+  late final TextEditingController _formatController;
+  late final TextEditingController _platformController;
+  late final TextEditingController _noteController;
 
   DateTime? _deadline;
+  late String _type;
+  late String _priority;
   bool _isSaving = false;
+  String? _error;
+
+  static const List<String> _types = <String>['作业', '会议', '生活'];
+  static const List<String> _priorities = <String>['高', '中', '低'];
 
   bool get _isEditing => widget.task != null;
 
@@ -30,227 +36,245 @@ class _AddHomeworkPageState extends State<AddHomeworkPage> {
   void initState() {
     super.initState();
     final task = widget.task;
-    if (task == null) {
-      return;
-    }
-    _courseController.text = (task['course'] as String?) ?? '';
-    _titleController.text = (task['title'] as String?) ?? '';
-    _formatController.text = (task['submit_format'] as String?) ?? '';
-    _platformController.text = (task['submit_platform'] as String?) ?? '';
-    _noteController.text = (task['note'] as String?) ?? '';
-    _deadline = DatabaseHelper.parseDateTime(task['deadline']);
-    _deadlineController.text = _deadline == null
-        ? ''
-        : DatabaseHelper.formatDateTime(_deadline!);
+    _courseController =
+        TextEditingController(text: '${task?['course'] ?? ''}');
+    _titleController = TextEditingController(text: '${task?['title'] ?? ''}');
+    _locationController =
+        TextEditingController(text: '${task?['location'] ?? ''}');
+    _formatController =
+        TextEditingController(text: '${task?['submit_format'] ?? ''}');
+    _platformController =
+        TextEditingController(text: '${task?['submit_platform'] ?? ''}');
+    _noteController = TextEditingController(text: '${task?['note'] ?? ''}');
+    _deadline = DatabaseHelper.parseDateTime(task?['deadline']);
+    _type = '${task?['type'] ?? '作业'}';
+    _priority = '${task?['priority'] ?? '中'}';
   }
 
   @override
   void dispose() {
     _courseController.dispose();
     _titleController.dispose();
+    _locationController.dispose();
     _formatController.dispose();
     _platformController.dispose();
     _noteController.dispose();
-    _deadlineController.dispose();
     super.dispose();
-  }
-
-  void _showMessage(String message) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _pickDeadline() async {
     final now = DateTime.now();
-    final base = _deadline ?? now.add(const Duration(days: 1));
-    final pickedDate = await showDatePicker(
+    final date = await showDatePicker(
       context: context,
-      initialDate: base,
+      initialDate: _deadline ?? now,
       firstDate: DateTime(now.year - 1),
-      lastDate: DateTime(now.year + 5),
-      helpText: '选择截止日期',
+      lastDate: DateTime(now.year + 2),
     );
-    if (pickedDate == null || !mounted) {
+    if (date == null || !mounted) {
       return;
     }
-    final pickedTime = await showTimePicker(
+    final time = await showTimePicker(
       context: context,
-      initialTime: TimeOfDay.fromDateTime(base),
-      helpText: '选择截止时间',
+      initialTime: _deadline != null
+          ? TimeOfDay.fromDateTime(_deadline!)
+          : const TimeOfDay(hour: 23, minute: 59),
     );
-    final time = pickedTime ?? const TimeOfDay(hour: 23, minute: 59);
+    if (time == null || !mounted) {
+      return;
+    }
     setState(() {
-      _deadline = DateTime(
-        pickedDate.year,
-        pickedDate.month,
-        pickedDate.day,
-        time.hour,
-        time.minute,
-      );
-      _deadlineController.text = DatabaseHelper.formatDateTime(_deadline!);
+      _deadline = DateTime(date.year, date.month, date.day, time.hour, time.minute);
+      _error = null;
     });
   }
 
   Future<void> _save() async {
-    if (_isSaving) {
-      return;
-    }
-
     final course = _courseController.text.trim();
-    if (course.isEmpty) {
-      _showMessage('请输入课程名称');
-      return;
-    }
     final title = _titleController.text.trim();
-    if (title.isEmpty) {
-      _showMessage('请输入作业标题');
+    if (course.isEmpty || title.isEmpty || _deadline == null) {
+      setState(() {
+        _error = '请填写课程、标题并选择截止时间';
+      });
       return;
     }
-    final deadline = _deadline;
-    if (deadline == null) {
-      _showMessage('请选择截止日期时间');
-      return;
-    }
-
     setState(() {
       _isSaving = true;
+      _error = null;
     });
-
     try {
-      final helper = DatabaseHelper.instance;
-      final data = <String, dynamic>{
+      final row = <String, dynamic>{
         'course': course,
         'title': title,
-        'deadline': DatabaseHelper.formatDateTime(deadline),
+        'deadline': DatabaseHelper.formatDateTime(_deadline!),
         'submit_format': _formatController.text.trim(),
         'submit_platform': _platformController.text.trim(),
         'note': _noteController.text.trim(),
-        'status':
-            (widget.task?['status'] as String?) ??
-            DatabaseHelper.statusInProgress,
+        'type': _type,
+        'priority': _priority,
+        'location': _locationController.text.trim(),
       };
       if (_isEditing) {
-        final id = (widget.task!['id'] as num).toInt();
-        await helper.updateTask(id, data);
+        await DatabaseHelper.instance
+            .updateTask((widget.task!['id'] as num).toInt(), row);
       } else {
-        data['created_at'] = DateTime.now().toIso8601String();
-        await helper.insertTask(data);
+        row['status'] = DatabaseHelper.statusInProgress;
+        row['created_at'] = DateTime.now().toIso8601String();
+        await DatabaseHelper.instance.insertTask(row);
       }
       if (!mounted) {
         return;
       }
-      _showMessage(_isEditing ? '作业已更新' : '作业已保存');
-      Navigator.of(context).pop(true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_isEditing ? '已保存修改' : '已添加事务')),
+      );
+      Navigator.of(context).pop();
     } catch (e) {
       if (!mounted) {
         return;
       }
       setState(() {
         _isSaving = false;
+        _error = '保存失败：$e，已保留输入内容';
       });
-      _showMessage('保存失败：$e');
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(_isEditing ? '编辑作业' : '手动添加作业')),
+      appBar: AppBar(title: Text(_isEditing ? '编辑事务' : '手动添加事务')),
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              TextField(
-                controller: _courseController,
-                enabled: !_isSaving,
-                decoration: const InputDecoration(
-                  labelText: '课程',
-                  hintText: '例如：高等数学',
-                  border: OutlineInputBorder(),
-                ),
+              _buildTextField('课程', _courseController, '如：高数'),
+              const SizedBox(height: 16),
+              _buildTextField('标题', _titleController, '如：第三章作业'),
+              const SizedBox(height: 16),
+              _buildDeadlineField(),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(child: _buildDropdown('类型', _type, _types, (value) {
+                    setState(() => _type = value);
+                  })),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: _buildDropdown('优先级', _priority, _priorities,
+                        (value) {
+                      setState(() => _priority = value);
+                    }),
+                  ),
+                ],
               ),
               const SizedBox(height: 16),
-              TextField(
-                controller: _titleController,
-                enabled: !_isSaving,
-                decoration: const InputDecoration(
-                  labelText: '作业标题',
-                  hintText: '例如：第三章作业',
-                  border: OutlineInputBorder(),
-                ),
-              ),
+              _buildTextField('地点', _locationController, '如：教学楼A201（可选）'),
               const SizedBox(height: 16),
-              TextField(
-                controller: _deadlineController,
-                readOnly: true,
-                enabled: !_isSaving,
-                onTap: _isSaving ? null : _pickDeadline,
-                decoration: const InputDecoration(
-                  labelText: '截止日期时间',
-                  hintText: '点击选择',
-                  border: OutlineInputBorder(),
-                  suffixIcon: Icon(Icons.calendar_today_outlined),
-                ),
-              ),
+              _buildTextField('提交格式', _formatController, '如：PDF报告+源码（可选）'),
               const SizedBox(height: 16),
-              TextField(
-                controller: _formatController,
-                enabled: !_isSaving,
-                decoration: const InputDecoration(
-                  labelText: '提交格式',
-                  hintText: '选填，例如：PDF',
-                  border: OutlineInputBorder(),
-                ),
-              ),
+              _buildTextField('提交平台', _platformController, '如：学习通（可选）'),
               const SizedBox(height: 16),
-              TextField(
-                controller: _platformController,
-                enabled: !_isSaving,
-                decoration: const InputDecoration(
-                  labelText: '提交平台',
-                  hintText: '选填，例如：学习通',
-                  border: OutlineInputBorder(),
+              _buildTextField('备注', _noteController, '补充说明（可选）', maxLines: 3),
+              if (_error != null) ...[
+                const SizedBox(height: 16),
+                Text(
+                  _error!,
+                  style: TextStyle(fontSize: 13, color: Colors.red[400]),
                 ),
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: _noteController,
-                enabled: !_isSaving,
-                minLines: 3,
-                maxLines: 5,
-                decoration: const InputDecoration(
-                  labelText: '备注',
-                  hintText: '选填，记录要求细节',
-                  border: OutlineInputBorder(),
-                  alignLabelWithHint: true,
-                ),
-              ),
+              ],
               const SizedBox(height: 24),
-              FilledButton(
+              FilledButton.icon(
                 onPressed: _isSaving ? null : _save,
                 style: FilledButton.styleFrom(
                   backgroundColor: Colors.teal,
                   foregroundColor: Colors.white,
                   minimumSize: const Size.fromHeight(48),
                 ),
-                child: _isSaving
+                icon: _isSaving
                     ? const SizedBox(
-                        width: 22,
-                        height: 22,
+                        width: 16,
+                        height: 16,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
                           color: Colors.white,
                         ),
                       )
-                    : const Text('保存'),
+                    : const Icon(Icons.save_outlined, size: 18),
+                label: Text(_isSaving ? '正在保存…' : '保存'),
               ),
             ],
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildTextField(
+    String label,
+    TextEditingController controller,
+    String hint, {
+    int maxLines = 1,
+  }) {
+    return TextField(
+      controller: controller,
+      maxLines: maxLines,
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: hint,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+    );
+  }
+
+  Widget _buildDeadlineField() {
+    final text = _deadline == null
+        ? '选择截止时间'
+        : DatabaseHelper.formatDateTime(_deadline!);
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: _pickDeadline,
+      child: InputDecorator(
+        decoration: InputDecoration(
+          labelText: '截止时间',
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+        child: Row(
+          children: [
+            Expanded(child: Text(text)),
+            Icon(Icons.access_time, size: 18, color: Colors.grey[500]),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDropdown(
+    String label,
+    String value,
+    List<String> options,
+    ValueChanged<String> onChanged,
+  ) {
+    return DropdownButtonFormField<String>(
+      initialValue: value,
+      decoration: InputDecoration(
+        labelText: label,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      items: options
+          .map(
+            (option) => DropdownMenuItem<String>(
+              value: option,
+              child: Text(option),
+            ),
+          )
+          .toList(),
+      onChanged: (selected) {
+        if (selected != null) {
+          onChanged(selected);
+        }
+      },
     );
   }
 }

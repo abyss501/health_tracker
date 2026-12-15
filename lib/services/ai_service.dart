@@ -8,8 +8,8 @@ import '../secrets.dart';
 
 /// 通义千问（OpenAI 兼容接口）服务。
 ///
-/// 负责作业要求文本解析、进度拆解与文件分类，所有方法都要求模型只输出 JSON，
-/// 解析失败统一抛出「AI返回内容无法解析，请重试」。
+/// 负责口头通知/文档要求解析、进度拆解与文件分类，所有方法都要求模型只输出
+/// JSON，解析失败统一抛出「AI返回内容无法解析，请重试」。
 class AIService {
   static final Uri _endpoint = Uri.parse(
     'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
@@ -19,12 +19,20 @@ class AIService {
   static const String _model = 'qwen-turbo';
   static const String _parseErrorMessage = 'AI返回内容无法解析，请重试';
 
-  static const String _extractSystemPrompt =
-      '你是大学生作业要求解析助手，根据老师发的作业要求文本提取信息。只输出JSON对象，不要解释。'
-      '格式：{"course":"课程名","title":"作业标题","deadline":"yyyy-MM-dd HH:mm",'
-      '"submit_format":"格式要求","submit_platform":"提交平台","summary":"一句话要求摘要",'
-      '"steps":["步骤1","步骤2","步骤3"]}。'
-      '如果原文只说下周三之类，请结合今天日期推算具体日期，默认时间23:59。';
+  static const String _noticeSystemPrompt =
+      '你是大学生的个人事务助手，从老师口头通知或作业要求文档中识别所有待办事务。'
+      '只输出JSON对象，不要解释，不要输出markdown代码块。'
+      '格式：{"items":[{"type":"作业/会议/生活","course":"课程名或空",'
+      '"title":"事务标题","deadline":"yyyy-MM-dd HH:mm","location":"地点或空",'
+      '"priority":"高/中/低","submit_format":"提交格式或空","submit_platform":"提交平台或空",'
+      '"summary":"一句话摘要","materials":["需要的材料，没有则空数组"],'
+      '"steps":["初步步骤，没有则空数组"],"ambiguous":false,"clarify_question":""}]}。'
+      '规则：1.一条通知里可能包含多个事务，全部识别到items里；'
+      '2.结合今天日期推算明天/后天/下周/下周三/周五/尽快等模糊时间，'
+      '无法确定具体日期时ambiguous=true并在clarify_question写出需要确认的问题；'
+      '3.deadline默认时间23:59，会议按通知里的具体时间；'
+      '4.作业布置为type=作业，班会/讲座/开会为type=会议，其他日常事务type=生活；'
+      '5.临近截止或强调必须完成的priority=高，普通priority=中，可延后priority=低。';
 
   static const String _splitSystemPrompt =
       '你是学习进度规划助手，根据作业课程、标题、截止日期、要求给出4到6步可执行拆解。'
@@ -35,27 +43,56 @@ class AIService {
       '只输出JSON数组，每项包含 original_name、course、new_name、category。'
       'new_name格式如【高数】第三章作业_草稿.docx，保留原扩展名。不要编造原文件名。';
 
-  /// 从作业要求文本中提取课程、标题、截止时间、格式、平台、摘要与步骤。
-  Future<Map<String, dynamic>> extractHomeworkFromText(String pdfText) async {
-    final today = _formatDate(DateTime.now());
-    final preview = pdfText.length > 6000 ? pdfText.substring(0, 6000) : pdfText;
+  /// 同时解析口头通知与文档要求，识别其中全部事务（作业/会议/生活）。
+  ///
+  /// 返回每条事务的字段：type、course、title、deadline、location、priority、
+  /// submit_format、submit_platform、summary、materials、steps、ambiguous、
+  /// clarify_question。模糊时间无法确定时 ambiguous=true。
+  Future<List<Map<String, dynamic>>> parseNoticeOrDocument(
+    String text,
+    String today,
+  ) async {
+    final preview = text.length > 6000 ? text.substring(0, 6000) : text;
     final content = await _chat(
-      systemPrompt: _extractSystemPrompt,
-      userPrompt: '今天是 $today。作业要求原文如下：\n$preview',
+      systemPrompt: _noticeSystemPrompt,
+      userPrompt: '今天是 $today。通知或要求原文如下：\n$preview',
     );
     final decoded = _decodeJson(content);
-    if (decoded is! Map) {
+    final rawItems = decoded is Map
+        ? decoded['items']
+        : (decoded is List ? decoded : null);
+    if (rawItems is! List || rawItems.isEmpty) {
       throw Exception(_parseErrorMessage);
     }
-    return <String, dynamic>{
-      'course': _asText(decoded['course']),
-      'title': _asText(decoded['title']),
-      'deadline': _asText(decoded['deadline']),
-      'submit_format': _asText(decoded['submit_format']),
-      'submit_platform': _asText(decoded['submit_platform']),
-      'summary': _asText(decoded['summary']),
-      'steps': _asStringList(decoded['steps']),
-    };
+    final result = <Map<String, dynamic>>[];
+    for (final item in rawItems) {
+      if (item is! Map) {
+        continue;
+      }
+      final title = _asText(item['title']);
+      if (title.isEmpty) {
+        continue;
+      }
+      result.add(<String, dynamic>{
+        'type': _normalizeType(item['type']),
+        'course': _asText(item['course']),
+        'title': title,
+        'deadline': _asText(item['deadline']),
+        'location': _asText(item['location']),
+        'priority': _normalizePriority(item['priority']),
+        'submit_format': _asText(item['submit_format']),
+        'submit_platform': _asText(item['submit_platform']),
+        'summary': _asText(item['summary']),
+        'materials': _asStringList(item['materials']),
+        'steps': _asStringList(item['steps']),
+        'ambiguous': item['ambiguous'] == true,
+        'clarify_question': _asText(item['clarify_question']),
+      });
+    }
+    if (result.isEmpty) {
+      throw Exception(_parseErrorMessage);
+    }
+    return result;
   }
 
   /// 根据作业信息生成 4 到 6 条可执行步骤。
@@ -178,7 +215,7 @@ class AIService {
       }
       return content.trim();
     } on TimeoutException {
-      throw Exception('AI请求超时，请稍后重试');
+      throw Exception('网络连接失败，请检查网络后重试');
     } on SocketException {
       throw Exception('网络连接失败，请检查网络后重试');
     }
@@ -211,6 +248,22 @@ class AIService {
     return cleaned.trim();
   }
 
+  String _normalizeType(Object? value) {
+    final text = value?.toString().trim() ?? '';
+    if (text == '会议' || text == '生活') {
+      return text;
+    }
+    return '作业';
+  }
+
+  String _normalizePriority(Object? value) {
+    final text = value?.toString().trim() ?? '';
+    if (text == '高' || text == '低') {
+      return text;
+    }
+    return '中';
+  }
+
   List<String> _asStringList(Object? value) {
     if (value is! List) {
       return <String>[];
@@ -226,10 +279,4 @@ class AIService {
   }
 
   String _asText(Object? value) => value?.toString().trim() ?? '';
-
-  String _formatDate(DateTime date) {
-    final month = date.month.toString().padLeft(2, '0');
-    final day = date.day.toString().padLeft(2, '0');
-    return '${date.year}-$month-$day';
-  }
 }
