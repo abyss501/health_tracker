@@ -3,48 +3,41 @@ import 'package:sqflite/sqflite.dart';
 
 /// 《个人事务与作业管家》的本地 SQLite 单例。
 ///
-/// 管理六张表：homework_tasks（作业任务）、task_steps（任务步骤）、
-/// file_records（归档文件）、task_materials（任务材料）、
-/// user_preferences（用户偏好）、undo_records（撤销记录）。
-/// 数据库异常一律向上抛出，由调用方负责提示用户。
+/// 十张表：
+/// homework_tasks（事务）、task_steps（步骤）、file_records（归档文件）、
+/// task_materials（材料）、user_preferences（偏好）、undo_records（撤销快照）、
+/// ledger_records（记账）、countdown_events（倒计时）、focus_records（专注）、
+/// agent_logs（智能体工具调用日志）。
+/// 数据库异常一律向上抛出，由调用方提示用户。
 class DatabaseHelper {
   DatabaseHelper._internal();
 
   static final DatabaseHelper _instance = DatabaseHelper._internal();
 
-  /// 获取单例实例。
   factory DatabaseHelper() => _instance;
 
-  /// 获取单例实例（与 [DatabaseHelper()] 等价）。
   static DatabaseHelper get instance => _instance;
 
   static const String _databaseName = 'personal_agent.db';
-  static const int _databaseVersion = 1;
 
-  /// 任务状态：进行中。
+  /// v2：新增记账/倒计时/专注/智能体日志四表与偏好字段。
+  static const int _databaseVersion = 2;
+
   static const String statusInProgress = '进行中';
-
-  /// 任务状态：已完成。
   static const String statusDone = '已完成';
 
-  /// 紧急任务的时间窗口：截止时间在 3 天以内。
   static const Duration urgentWindow = Duration(days: 3);
 
-  /// 默认偏好：起床时间。
   static const String defaultWakeTime = '07:30';
-
-  /// 默认偏好：睡觉时间。
   static const String defaultSleepTime = '23:30';
-
-  /// 默认偏好：每天最多事务数。
   static const int defaultMaxTasksPerDay = 3;
-
-  /// 默认偏好：两项事务之间的缓冲分钟数。
   static const int defaultBufferMinutes = 60;
+  static const String defaultDoneStyle = 'strikethrough';
+  static const String defaultColorMode = 'category';
+  static const int defaultDailyFocusGoal = 60;
 
   Database? _database;
 
-  /// 获取数据库连接，首次访问时打开数据库并建表。
   Future<Database> get database async {
     final db = _database;
     if (db != null) {
@@ -120,6 +113,9 @@ class DatabaseHelper {
         sleep_time TEXT DEFAULT '23:30',
         max_tasks_per_day INTEGER DEFAULT 3,
         buffer_minutes INTEGER DEFAULT 60,
+        done_style TEXT DEFAULT 'strikethrough',
+        color_mode TEXT DEFAULT 'category',
+        daily_focus_goal INTEGER DEFAULT 60,
         updated_at TEXT
       )
     ''');
@@ -131,31 +127,90 @@ class DatabaseHelper {
         created_at TEXT
       )
     ''');
+    await _createV2Tables(db);
   }
 
-  /// 升级时重建全部表，保证旧版本数据库也能正常读写。
+  Future<void> _createV2Tables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ledger_records (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        amount REAL,
+        category TEXT,
+        note TEXT,
+        record_date TEXT,
+        created_at TEXT
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS countdown_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT,
+        target_date TEXT,
+        icon TEXT,
+        created_at TEXT
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS focus_records (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        minutes INTEGER,
+        record_date TEXT,
+        created_at TEXT
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS agent_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        instruction TEXT,
+        steps_json TEXT,
+        tool_calls_json TEXT,
+        result_summary TEXT,
+        created_at TEXT
+      )
+    ''');
+  }
+
+  /// v1 → v2：补建四张新表并补齐偏好列，旧数据完整保留。
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
-    for (final table in <String>[
-      'homework_tasks',
-      'task_steps',
-      'file_records',
-      'task_materials',
-      'user_preferences',
-      'undo_records',
-    ]) {
-      await db.execute('DROP TABLE IF EXISTS $table');
+    if (oldVersion < 2) {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS user_preferences (
+          id INTEGER PRIMARY KEY,
+          wake_time TEXT DEFAULT '07:30',
+          sleep_time TEXT DEFAULT '23:30',
+          max_tasks_per_day INTEGER DEFAULT 3,
+          buffer_minutes INTEGER DEFAULT 60,
+          updated_at TEXT
+        )
+      ''');
+      await _createV2Tables(db);
+      final columns = await db.rawQuery('PRAGMA table_info(user_preferences)');
+      final names = columns.map((row) => '${row['name']}').toSet();
+      if (!names.contains('done_style')) {
+        await db.execute(
+          "ALTER TABLE user_preferences ADD COLUMN done_style TEXT DEFAULT 'strikethrough'",
+        );
+      }
+      if (!names.contains('color_mode')) {
+        await db.execute(
+          "ALTER TABLE user_preferences ADD COLUMN color_mode TEXT DEFAULT 'category'",
+        );
+      }
+      if (!names.contains('daily_focus_goal')) {
+        await db.execute(
+          'ALTER TABLE user_preferences ADD COLUMN daily_focus_goal INTEGER DEFAULT 60',
+        );
+      }
     }
-    await _onCreate(db, newVersion);
   }
 
-  // ---------------- 作业任务 ----------------
+  // ---------------- 事务 ----------------
 
   Future<int> insertTask(Map<String, dynamic> row) async {
     final db = await database;
     return db.insert('homework_tasks', row);
   }
 
-  /// 按截止时间升序返回全部作业任务。
   Future<List<Map<String, dynamic>>> queryAllTasks() async {
     final db = await database;
     return db.query('homework_tasks', orderBy: 'deadline ASC');
@@ -174,37 +229,19 @@ class DatabaseHelper {
 
   Future<int> updateTask(int id, Map<String, dynamic> row) async {
     final db = await database;
-    return db.update(
-      'homework_tasks',
-      row,
-      where: 'id = ?',
-      whereArgs: [id],
-    );
+    return db.update('homework_tasks', row, where: 'id = ?', whereArgs: [id]);
   }
 
-  /// 删除作业任务，同时删除该任务下的所有进度步骤与材料清单。
+  /// 删除事务，并级联删除其步骤与材料。
   Future<int> deleteTask(int id) async {
     final db = await database;
     return db.transaction((txn) async {
-      await txn.delete(
-        'task_steps',
-        where: 'task_id = ?',
-        whereArgs: [id],
-      );
-      await txn.delete(
-        'task_materials',
-        where: 'task_id = ?',
-        whereArgs: [id],
-      );
-      return txn.delete(
-        'homework_tasks',
-        where: 'id = ?',
-        whereArgs: [id],
-      );
+      await txn.delete('task_steps', where: 'task_id = ?', whereArgs: [id]);
+      await txn.delete('task_materials', where: 'task_id = ?', whereArgs: [id]);
+      return txn.delete('homework_tasks', where: 'id = ?', whereArgs: [id]);
     });
   }
 
-  /// 截止时间在 3 天以内且未完成的任务（含已逾期任务），按截止时间升序。
   Future<List<Map<String, dynamic>>> getUrgentTasks() async {
     final tasks = await queryAllTasks();
     final now = DateTime.now();
@@ -224,7 +261,7 @@ class DatabaseHelper {
     return urgent;
   }
 
-  // ---------------- 任务步骤 ----------------
+  // ---------------- 步骤 ----------------
 
   Future<int> insertStep(Map<String, dynamic> row) async {
     final db = await database;
@@ -253,14 +290,9 @@ class DatabaseHelper {
 
   Future<int> deleteStepsByTask(int taskId) async {
     final db = await database;
-    return db.delete(
-      'task_steps',
-      where: 'task_id = ?',
-      whereArgs: [taskId],
-    );
+    return db.delete('task_steps', where: 'task_id = ?', whereArgs: [taskId]);
   }
 
-  /// 仅删除该任务中尚未完成的步骤，保留已完成标记。
   Future<int> deleteUnfinishedStepsByTask(int taskId) async {
     final db = await database;
     return db.delete(
@@ -270,7 +302,7 @@ class DatabaseHelper {
     );
   }
 
-  // ---------------- 任务材料 ----------------
+  // ---------------- 材料 ----------------
 
   Future<int> insertMaterial(Map<String, dynamic> row) async {
     final db = await database;
@@ -320,26 +352,111 @@ class DatabaseHelper {
 
   Future<int> deleteFileRecord(int id) async {
     final db = await database;
-    return db.delete(
-      'file_records',
-      where: 'id = ?',
-      whereArgs: [id],
+    return db.delete('file_records', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // ---------------- 记账 ----------------
+
+  Future<int> insertLedger(Map<String, dynamic> row) async {
+    final db = await database;
+    return db.insert('ledger_records', row);
+  }
+
+  Future<List<Map<String, dynamic>>> queryLedgers() async {
+    final db = await database;
+    return db.query(
+      'ledger_records',
+      orderBy: 'record_date DESC, id DESC',
     );
   }
 
-  // ---------------- 用户偏好 ----------------
+  Future<int> deleteLedger(int id) async {
+    final db = await database;
+    return db.delete('ledger_records', where: 'id = ?', whereArgs: [id]);
+  }
 
-  /// 读取偏好；首次使用时插入默认偏好并返回。
+  /// 按分类汇总金额与笔数。
+  Future<List<Map<String, dynamic>>> queryLedgerSummary() async {
+    final db = await database;
+    return db.rawQuery(
+      'SELECT category, SUM(amount) AS total, COUNT(*) AS count '
+      'FROM ledger_records GROUP BY category ORDER BY total DESC',
+    );
+  }
+
+  // ---------------- 倒计时 ----------------
+
+  Future<int> insertCountdown(Map<String, dynamic> row) async {
+    final db = await database;
+    return db.insert('countdown_events', row);
+  }
+
+  Future<List<Map<String, dynamic>>> queryCountdowns() async {
+    final db = await database;
+    return db.query('countdown_events', orderBy: 'target_date ASC');
+  }
+
+  Future<int> deleteCountdown(int id) async {
+    final db = await database;
+    return db.delete('countdown_events', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // ---------------- 专注 ----------------
+
+  Future<int> insertFocus(Map<String, dynamic> row) async {
+    final db = await database;
+    return db.insert('focus_records', row);
+  }
+
+  Future<List<Map<String, dynamic>>> queryFocusRecords() async {
+    final db = await database;
+    return db.query('focus_records', orderBy: 'created_at DESC');
+  }
+
+  /// 今日累计专注分钟数。
+  Future<int> queryTodayFocusMinutes() async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      'SELECT SUM(minutes) AS total FROM focus_records WHERE record_date = ?',
+      <Object?>[formatDateOnly(DateTime.now())],
+    );
+    final total = rows.isEmpty ? null : rows.first['total'];
+    return (total as num?)?.toInt() ?? 0;
+  }
+
+  // ---------------- 智能体日志 ----------------
+
+  Future<int> insertAgentLog(Map<String, dynamic> row) async {
+    final db = await database;
+    return db.insert('agent_logs', row);
+  }
+
+  Future<List<Map<String, dynamic>>> queryAgentLogs() async {
+    final db = await database;
+    return db.query('agent_logs', orderBy: 'id DESC');
+  }
+
+  Future<int> clearAgentLogs() async {
+    final db = await database;
+    return db.delete('agent_logs');
+  }
+
+  // ---------------- 偏好 ----------------
+
   Future<Map<String, dynamic>> getUserPreferences() async {
     final db = await database;
     final rows = await db.query(
       'user_preferences',
       where: 'id = ?',
-      whereArgs: [1],
+      whereArgs: <Object?>[1],
       limit: 1,
     );
     if (rows.isNotEmpty) {
-      return rows.first;
+      final row = Map<String, dynamic>.from(rows.first);
+      row['done_style'] = row['done_style'] ?? defaultDoneStyle;
+      row['color_mode'] = row['color_mode'] ?? defaultColorMode;
+      row['daily_focus_goal'] = row['daily_focus_goal'] ?? defaultDailyFocusGoal;
+      return row;
     }
     final defaults = <String, dynamic>{
       'id': 1,
@@ -347,48 +464,72 @@ class DatabaseHelper {
       'sleep_time': defaultSleepTime,
       'max_tasks_per_day': defaultMaxTasksPerDay,
       'buffer_minutes': defaultBufferMinutes,
+      'done_style': defaultDoneStyle,
+      'color_mode': defaultColorMode,
+      'daily_focus_goal': defaultDailyFocusGoal,
       'updated_at': DateTime.now().toIso8601String(),
     };
     await db.insert('user_preferences', defaults);
     return defaults;
   }
 
-  /// 保存偏好：已存在则更新，否则插入。
+  /// 保存偏好：只更新传入的字段，其余保留原值。
   Future<void> saveUserPreferences(Map<String, dynamic> row) async {
     final db = await database;
+    final current = await getUserPreferences();
     final data = <String, dynamic>{
       'id': 1,
-      'wake_time': (row['wake_time'] as String?) ?? defaultWakeTime,
-      'sleep_time': (row['sleep_time'] as String?) ?? defaultSleepTime,
+      'wake_time': '${row['wake_time'] ?? current['wake_time'] ?? defaultWakeTime}',
+      'sleep_time':
+          '${row['sleep_time'] ?? current['sleep_time'] ?? defaultSleepTime}',
       'max_tasks_per_day':
-          (row['max_tasks_per_day'] as num?)?.toInt() ?? defaultMaxTasksPerDay,
+          (row['max_tasks_per_day'] as num?)?.toInt() ??
+              (current['max_tasks_per_day'] as num?)?.toInt() ??
+              defaultMaxTasksPerDay,
       'buffer_minutes':
-          (row['buffer_minutes'] as num?)?.toInt() ?? defaultBufferMinutes,
+          (row['buffer_minutes'] as num?)?.toInt() ??
+              (current['buffer_minutes'] as num?)?.toInt() ??
+              defaultBufferMinutes,
+      'done_style':
+          '${row['done_style'] ?? current['done_style'] ?? defaultDoneStyle}',
+      'color_mode':
+          '${row['color_mode'] ?? current['color_mode'] ?? defaultColorMode}',
+      'daily_focus_goal':
+          (row['daily_focus_goal'] as num?)?.toInt() ??
+              (current['daily_focus_goal'] as num?)?.toInt() ??
+              defaultDailyFocusGoal,
       'updated_at': DateTime.now().toIso8601String(),
     };
     final count = await db.update(
       'user_preferences',
       data,
       where: 'id = ?',
-      whereArgs: [1],
+      whereArgs: <Object?>[1],
     );
     if (count == 0) {
       await db.insert('user_preferences', data);
     }
   }
 
-  // ---------------- 撤销记录 ----------------
+  // ---------------- 撤销 ----------------
 
   Future<int> insertUndoRecord(Map<String, dynamic> row) async {
     final db = await database;
     return db.insert('undo_records', row);
   }
 
-  /// 取最近一条撤销记录，没有则返回 null。
   Future<Map<String, dynamic>?> getLatestUndoRecord() async {
+    final db = await database;
+    final rows = await db.query('undo_records', orderBy: 'id DESC', limit: 1);
+    return rows.isEmpty ? null : rows.first;
+  }
+
+  Future<Map<String, dynamic>?> getLatestUndoRecordByType(String actionType) async {
     final db = await database;
     final rows = await db.query(
       'undo_records',
+      where: 'action_type = ?',
+      whereArgs: <Object?>[actionType],
       orderBy: 'id DESC',
       limit: 1,
     );
@@ -397,16 +538,12 @@ class DatabaseHelper {
 
   Future<int> deleteUndoRecord(int id) async {
     final db = await database;
-    return db.delete(
-      'undo_records',
-      where: 'id = ?',
-      whereArgs: [id],
-    );
+    return db.delete('undo_records', where: 'id = ?', whereArgs: <Object?>[id]);
   }
 
   // ---------------- 日期工具 ----------------
 
-  /// 格式化为 yyyy-MM-dd HH:mm，供 deadline 字段统一存储与展示。
+  /// 格式化为 yyyy-MM-dd HH:mm。
   static String formatDateTime(DateTime time) {
     final month = time.month.toString().padLeft(2, '0');
     final day = time.day.toString().padLeft(2, '0');
@@ -415,7 +552,13 @@ class DatabaseHelper {
     return '${time.year}-$month-$day $hour:$minute';
   }
 
-  /// 解析 yyyy-MM-dd HH:mm 形式的截止时间，无法解析时返回 null。
+  /// 格式化为 yyyy-MM-dd。
+  static String formatDateOnly(DateTime time) {
+    final month = time.month.toString().padLeft(2, '0');
+    final day = time.day.toString().padLeft(2, '0');
+    return '${time.year}-$month-$day';
+  }
+
   static DateTime? parseDateTime(Object? value) {
     if (value == null) {
       return null;
@@ -424,9 +567,9 @@ class DatabaseHelper {
     if (text.isEmpty) {
       return null;
     }
-    final match = RegExp(
-      r'^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})',
-    ).firstMatch(text);
+    final match =
+        RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})')
+            .firstMatch(text);
     if (match != null) {
       return DateTime(
         int.parse(match.group(1)!),
@@ -436,7 +579,8 @@ class DatabaseHelper {
         int.parse(match.group(5)!),
       );
     }
-    final singleDate = RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})$').firstMatch(text);
+    final singleDate =
+        RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})$').firstMatch(text);
     if (singleDate != null) {
       return DateTime(
         int.parse(singleDate.group(1)!),
@@ -447,7 +591,6 @@ class DatabaseHelper {
     return DateTime.tryParse(text);
   }
 
-  /// 距离截止时间的天数（按 24 小时向上取整）；已逾期返回负数，无法解析返回 null。
   static int? daysLeft(Object? deadline) {
     final time = parseDateTime(deadline);
     if (time == null) {
@@ -460,7 +603,6 @@ class DatabaseHelper {
     return (diff.inHours / 24).ceil();
   }
 
-  /// 面向界面的倒计时文案。
   static String countdownLabel(Object? deadline) {
     final time = parseDateTime(deadline);
     if (time == null) {
@@ -477,5 +619,13 @@ class DatabaseHelper {
       return '今天截止';
     }
     return '剩 ${(diff.inHours / 24).ceil()} 天';
+  }
+
+  /// 整天数差（目标日期 - 今天），按自然日计算。
+  static int daysUntil(DateTime target) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(target.year, target.month, target.day);
+    return day.difference(today).inDays;
   }
 }

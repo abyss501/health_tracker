@@ -43,6 +43,25 @@ class AIService {
       '只输出JSON数组，每项包含 original_name、course、new_name、category。'
       'new_name格式如【高数】第三章作业_草稿.docx，保留原扩展名。不要编造原文件名。';
 
+  static const String _agentSystemPrompt =
+      '你是个人事务协同智能体，负责把用户的一句话指令拆成可执行的本地工具调用计划。'
+      '只输出JSON对象，不要解释，不要输出markdown代码块。格式：'
+      '{"intent_summary":"一句话概括",'
+      '"items":[{"type":"作业/会议/生活/提醒","course":"课程名或空","title":"事务标题",'
+      '"deadline":"yyyy-MM-dd HH:mm","location":"地点或空","priority":"高/中/低",'
+      '"submit_format":"提交格式或空","submit_platform":"提交平台或空",'
+      '"summary":"一句话摘要","materials":["材料"],"steps":["步骤"],'
+      '"ambiguous":false,"clarify_question":""}],'
+      '"ledgers":[{"amount":35,"category":"学习用品","note":"打印纸"}],'
+      '"tool_plan":["create_task","create_steps","create_materials","create_ledger","create_reminder"]}。'
+      '规则：1.一句话里可能同时含作业、会议、生活、提醒和记账，全部拆进items或ledgers；'
+      '2.结合今天日期推算明天/后天/下周/下周三/周五前/尽快等模糊时间，'
+      '无法确定时ambiguous=true并在clarify_question写出确认问题；'
+      '3.deadline默认时间23:59，会议用通知里的具体时间；'
+      '4.金额从自然语言抽取为数字（如“买打印纸35元”→amount=35，category=学习用品）；'
+      '5.tool_plan按实际需要输出，只能取create_task/create_steps/create_materials/'
+      'create_ledger/create_reminder/create_countdown。';
+
   /// 同时解析口头通知与文档要求，识别其中全部事务（作业/会议/生活）。
   ///
   /// 返回每条事务的字段：type、course、title、deadline、location、priority、
@@ -93,6 +112,82 @@ class AIService {
       throw Exception(_parseErrorMessage);
     }
     return result;
+  }
+
+  /// 解析智能体自然语言指令：事务 + 记账 + 工具调用计划。
+  Future<Map<String, dynamic>> parseAgentInstruction(
+    String text,
+    String today,
+  ) async {
+    final preview = text.length > 6000 ? text.substring(0, 6000) : text;
+    final content = await _chat(
+      systemPrompt: _agentSystemPrompt,
+      userPrompt: '今天是 $today。用户指令：\n$preview',
+    );
+    final decoded = _decodeJson(content);
+    if (decoded is! Map) {
+      throw Exception(_parseErrorMessage);
+    }
+    final items = <Map<String, dynamic>>[];
+    final rawItems = decoded['items'];
+    if (rawItems is List) {
+      for (final item in rawItems) {
+        if (item is! Map) {
+          continue;
+        }
+        final title = _asText(item['title']);
+        if (title.isEmpty) {
+          continue;
+        }
+        items.add(<String, dynamic>{
+          'type': _normalizeType(item['type']),
+          'course': _asText(item['course']),
+          'title': title,
+          'deadline': _asText(item['deadline']),
+          'location': _asText(item['location']),
+          'priority': _normalizePriority(item['priority']),
+          'submit_format': _asText(item['submit_format']),
+          'submit_platform': _asText(item['submit_platform']),
+          'summary': _asText(item['summary']),
+          'materials': _asStringList(item['materials']),
+          'steps': _asStringList(item['steps']),
+          'ambiguous': item['ambiguous'] == true,
+          'clarify_question': _asText(item['clarify_question']),
+        });
+      }
+    }
+    final ledgers = <Map<String, dynamic>>[];
+    final rawLedgers = decoded['ledgers'];
+    if (rawLedgers is List) {
+      for (final item in rawLedgers) {
+        if (item is! Map) {
+          continue;
+        }
+        final amount = _asDouble(item['amount']);
+        if (amount <= 0) {
+          continue;
+        }
+        final note = _asText(item['note']);
+        ledgers.add(<String, dynamic>{
+          'amount': amount,
+          'category': _asText(item['category']).isEmpty
+              ? '其他'
+              : _asText(item['category']),
+          'note': note.isEmpty ? '智能体记账' : note,
+        });
+      }
+    }
+    if (items.isEmpty && ledgers.isEmpty) {
+      throw Exception(_parseErrorMessage);
+    }
+    return <String, dynamic>{
+      'intent_summary': _asText(decoded['intent_summary']).isEmpty
+          ? '已解析你的指令'
+          : _asText(decoded['intent_summary']),
+      'items': items,
+      'ledgers': ledgers,
+      'tool_plan': _asStringList(decoded['tool_plan']),
+    };
   }
 
   /// 根据作业信息生成 4 到 6 条可执行步骤。
@@ -250,10 +345,23 @@ class AIService {
 
   String _normalizeType(Object? value) {
     final text = value?.toString().trim() ?? '';
-    if (text == '会议' || text == '生活') {
+    if (text == '会议' || text == '生活' || text == '提醒') {
       return text;
     }
     return '作业';
+  }
+
+  /// 金额可能是 35、35.5、"35元" 等形式。
+  double _asDouble(Object? value) {
+    if (value is num) {
+      return value.toDouble();
+    }
+    final text = value?.toString() ?? '';
+    final match = RegExp(r'-?\d+(\.\d+)?').firstMatch(text);
+    if (match == null) {
+      return 0;
+    }
+    return double.tryParse(match.group(0)!) ?? 0;
   }
 
   String _normalizePriority(Object? value) {
