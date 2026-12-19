@@ -1,12 +1,16 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app_state.dart';
 import '../database_helper.dart';
+import '../theme/sen_theme.dart';
+import '../widgets/sen_art.dart';
+import '../widgets/sen_widgets.dart';
 
-/// 手动添加/编辑事务页面。
+/// 手动添加 / 编辑事务。
 class AddHomeworkPage extends StatefulWidget {
   const AddHomeworkPage({super.key, this.task});
 
-  /// 传入已有任务表示编辑模式。
+  /// 传入已有事务表示编辑模式。
   final Map<String, dynamic>? task;
 
   @override
@@ -24,7 +28,7 @@ class _AddHomeworkPageState extends State<AddHomeworkPage> {
   DateTime? _deadline;
   late String _type;
   late String _priority;
-  bool _isSaving = false;
+  bool _saving = false;
   String? _error;
 
   static const List<String> _types = <String>['作业', '会议', '生活'];
@@ -36,8 +40,7 @@ class _AddHomeworkPageState extends State<AddHomeworkPage> {
   void initState() {
     super.initState();
     final task = widget.task;
-    _courseController =
-        TextEditingController(text: '${task?['course'] ?? ''}');
+    _courseController = TextEditingController(text: '${task?['course'] ?? ''}');
     _titleController = TextEditingController(text: '${task?['title'] ?? ''}');
     _locationController =
         TextEditingController(text: '${task?['location'] ?? ''}');
@@ -68,7 +71,7 @@ class _AddHomeworkPageState extends State<AddHomeworkPage> {
       context: context,
       initialDate: _deadline ?? now,
       firstDate: DateTime(now.year - 1),
-      lastDate: DateTime(now.year + 2),
+      lastDate: DateTime(now.year + 3),
     );
     if (date == null || !mounted) {
       return;
@@ -83,7 +86,8 @@ class _AddHomeworkPageState extends State<AddHomeworkPage> {
       return;
     }
     setState(() {
-      _deadline = DateTime(date.year, date.month, date.day, time.hour, time.minute);
+      _deadline =
+          DateTime(date.year, date.month, date.day, time.hour, time.minute);
       _error = null;
     });
   }
@@ -91,14 +95,12 @@ class _AddHomeworkPageState extends State<AddHomeworkPage> {
   Future<void> _save() async {
     final course = _courseController.text.trim();
     final title = _titleController.text.trim();
-    if (course.isEmpty || title.isEmpty || _deadline == null) {
-      setState(() {
-        _error = '请填写课程、标题并选择截止时间';
-      });
+    if (title.isEmpty || _deadline == null) {
+      setState(() => _error = '请填写标题并选择截止时间');
       return;
     }
     setState(() {
-      _isSaving = true;
+      _saving = true;
       _error = null;
     });
     try {
@@ -121,20 +123,19 @@ class _AddHomeworkPageState extends State<AddHomeworkPage> {
         row['created_at'] = DateTime.now().toIso8601String();
         await DatabaseHelper.instance.insertTask(row);
       }
+      bumpDataVersion();
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_isEditing ? '已保存修改' : '已添加事务')),
-      );
+      senToast(context, _isEditing ? '已保存修改' : '已添加事务');
       Navigator.of(context).pop();
     } catch (e) {
       if (!mounted) {
         return;
       }
       setState(() {
-        _isSaving = false;
-        _error = '保存失败：$e，已保留输入内容';
+        _saving = false;
+        _error = '保存失败：${senErrorText(e)}，输入已保留';
       });
     }
   }
@@ -142,110 +143,147 @@ class _AddHomeworkPageState extends State<AddHomeworkPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(_isEditing ? '编辑事务' : '手动添加事务')),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+      appBar: AppBar(title: Text(_isEditing ? '编辑事务' : '添加事务')),
+      body: ListView(
+        padding: const EdgeInsets.all(SenMetrics.page),
+        children: [
+          StaggeredEntry(index: 0, child: _buildFormCard()),
+          const SizedBox(height: 20),
+          FilledButton.icon(
+            onPressed: _saving ? null : _save,
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+            icon: _saving
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.save_outlined, size: 18),
+            label: Text(_saving ? '正在保存…' : '保存'),
+          ),
+          const SizedBox(height: 28),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFormCard() {
+    return SenCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              _buildTextField('课程', _courseController, '如：高数'),
-              const SizedBox(height: 16),
-              _buildTextField('标题', _titleController, '如：第三章作业'),
-              const SizedBox(height: 16),
-              _buildDeadlineField(),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(child: _buildDropdown('类型', _type, _types, (value) {
-                    setState(() => _type = value);
-                  })),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: _buildDropdown('优先级', _priority, _priorities,
-                        (value) {
-                      setState(() => _priority = value);
-                    }),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              _buildTextField('地点', _locationController, '如：教学楼A201（可选）'),
-              const SizedBox(height: 16),
-              _buildTextField('提交格式', _formatController, '如：PDF报告+源码（可选）'),
-              const SizedBox(height: 16),
-              _buildTextField('提交平台', _platformController, '如：学习通（可选）'),
-              const SizedBox(height: 16),
-              _buildTextField('备注', _noteController, '补充说明（可选）', maxLines: 3),
-              if (_error != null) ...[
-                const SizedBox(height: 16),
-                Text(
-                  _error!,
-                  style: TextStyle(fontSize: 13, color: Colors.red[400]),
+              const SenCat(size: 44, showBowl: false),
+              const SizedBox(width: 10),
+              Text(
+                _isEditing ? '修改这件事' : '记下一件事',
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: SenColors.textDark,
                 ),
-              ],
-              const SizedBox(height: 24),
-              FilledButton.icon(
-                onPressed: _isSaving ? null : _save,
-                style: FilledButton.styleFrom(
-                  backgroundColor: Colors.teal,
-                  foregroundColor: Colors.white,
-                  minimumSize: const Size.fromHeight(48),
-                ),
-                icon: _isSaving
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Icon(Icons.save_outlined, size: 18),
-                label: Text(_isSaving ? '正在保存…' : '保存'),
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTextField(
-    String label,
-    TextEditingController controller,
-    String hint, {
-    int maxLines = 1,
-  }) {
-    return TextField(
-      controller: controller,
-      maxLines: maxLines,
-      decoration: InputDecoration(
-        labelText: label,
-        hintText: hint,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-      ),
-    );
-  }
-
-  Widget _buildDeadlineField() {
-    final text = _deadline == null
-        ? '选择截止时间'
-        : DatabaseHelper.formatDateTime(_deadline!);
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: _pickDeadline,
-      child: InputDecorator(
-        decoration: InputDecoration(
-          labelText: '截止时间',
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-        ),
-        child: Row(
-          children: [
-            Expanded(child: Text(text)),
-            Icon(Icons.access_time, size: 18, color: Colors.grey[500]),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _courseController,
+                  decoration: const InputDecoration(
+                    labelText: '课程',
+                    hintText: '如：高数（可空）',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 2,
+                child: TextField(
+                  controller: _titleController,
+                  decoration: const InputDecoration(
+                    labelText: '标题',
+                    hintText: '如：第三章作业',
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          InkWell(
+            borderRadius: BorderRadius.circular(SenMetrics.radiusSmall),
+            onTap: _pickDeadline,
+            child: InputDecorator(
+              decoration: const InputDecoration(labelText: '截止时间'),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _deadline == null
+                          ? '选择截止时间'
+                          : DatabaseHelper.formatDateTime(_deadline!),
+                    ),
+                  ),
+                  const Icon(Icons.access_time, size: 17, color: SenColors.textMuted),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(child: _buildDropdown('类型', _type, _types, (value) {
+                setState(() => _type = value);
+              })),
+              const SizedBox(width: 10),
+              Expanded(child: _buildDropdown('优先级', _priority, _priorities, (value) {
+                setState(() => _priority = value);
+              })),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _locationController,
+            decoration: const InputDecoration(
+              labelText: '地点',
+              hintText: '如：教学楼A201',
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _formatController,
+            decoration: const InputDecoration(
+              labelText: '提交格式',
+              hintText: '如：PDF报告+源码',
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _platformController,
+            decoration: const InputDecoration(
+              labelText: '提交平台',
+              hintText: '如：雨课堂',
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _noteController,
+            maxLines: 3,
+            decoration: const InputDecoration(labelText: '备注'),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              _error!,
+              style: const TextStyle(fontSize: 12, color: Color(0xFFD98A8A)),
+            ),
           ],
-        ),
+        ],
       ),
     );
   }
@@ -258,10 +296,7 @@ class _AddHomeworkPageState extends State<AddHomeworkPage> {
   ) {
     return DropdownButtonFormField<String>(
       initialValue: value,
-      decoration: InputDecoration(
-        labelText: label,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-      ),
+      decoration: InputDecoration(labelText: label),
       items: options
           .map(
             (option) => DropdownMenuItem<String>(

@@ -6,10 +6,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../app_state.dart';
 import '../database_helper.dart';
 import '../services/ai_service.dart';
+import '../theme/sen_theme.dart';
+import '../widgets/sen_art.dart';
+import '../widgets/sen_widgets.dart';
 
-/// 文件管家：扫描本地作业文件 → AI 分类重命名 → 归档到应用目录。
+/// 文件管家：选择本地作业文件 → AI 分类重命名 → 归档到应用目录。
 class FilesPage extends StatefulWidget {
   const FilesPage({super.key});
 
@@ -20,53 +24,61 @@ class FilesPage extends StatefulWidget {
 class _FilesPageState extends State<FilesPage> {
   final AIService _aiService = AIService();
 
-  late Future<List<Map<String, dynamic>>> _recordsFuture;
-
   List<_PickedFile> _picked = <_PickedFile>[];
   List<Map<String, dynamic>> _suggestions = <Map<String, dynamic>>[];
+  List<Map<String, dynamic>> _records = <Map<String, dynamic>>[];
+  bool _recordsLoading = true;
+  String? _recordsError;
   String? _scanError;
   String? _aiError;
   String? _archiveError;
-  bool _isScanning = false;
-  bool _isClassifying = false;
-  bool _isArchiving = false;
+  bool _scanning = false;
+  bool _classifying = false;
+  bool _archiving = false;
 
-  bool get _isBusy => _isScanning || _isClassifying || _isArchiving;
+  bool get _busy => _scanning || _classifying || _archiving;
 
   @override
   void initState() {
     super.initState();
     _loadRecords();
+    appDataVersion.addListener(_loadRecords);
   }
 
-  void _loadRecords() {
-    _recordsFuture = DatabaseHelper.instance.queryAllFileRecords();
+  @override
+  void dispose() {
+    appDataVersion.removeListener(_loadRecords);
+    super.dispose();
   }
 
-  void _reloadRecords() {
-    setState(_loadRecords);
-  }
-
-  void _showMessage(String message) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  String _errorMessage(Object error) {
-    final message = error.toString();
-    if (message.startsWith('Exception: ')) {
-      return message.substring('Exception: '.length);
+  Future<void> _loadRecords() async {
+    if (mounted) {
+      setState(() {
+        _recordsLoading = true;
+        _recordsError = null;
+      });
     }
-    return message;
+    try {
+      final records = await DatabaseHelper.instance.queryAllFileRecords();
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _records = records;
+        _recordsLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _recordsLoading = false;
+        _recordsError = senErrorText(e);
+      });
+    }
   }
 
-  String _todayText() {
-    final now = DateTime.now();
-    final month = now.month.toString().padLeft(2, '0');
-    final day = now.day.toString().padLeft(2, '0');
-    return '${now.year}-$month-$day';
-  }
+  String _today() => DatabaseHelper.formatDateOnly(DateTime.now());
 
   String _timestamp() {
     final now = DateTime.now();
@@ -91,7 +103,6 @@ class _FilesPageState extends State<FilesPage> {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
-  /// 去掉文件名中的非法字符，避免创建目录或文件失败。
   String _safeName(String value) {
     final cleaned = value.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
     return cleaned.isEmpty ? '未命名' : cleaned;
@@ -100,11 +111,11 @@ class _FilesPageState extends State<FilesPage> {
   // ---------------- 扫描 ----------------
 
   Future<void> _scanFiles() async {
-    if (_isBusy) {
+    if (_busy) {
       return;
     }
     setState(() {
-      _isScanning = true;
+      _scanning = true;
       _scanError = null;
       _aiError = null;
       _archiveError = null;
@@ -115,13 +126,11 @@ class _FilesPageState extends State<FilesPage> {
         type: FileType.custom,
         allowedExtensions: <String>['pdf', 'docx', 'pptx', 'txt'],
       );
+      if (!mounted) {
+        return;
+      }
       if (files.isEmpty) {
-        if (!mounted) {
-          return;
-        }
-        setState(() {
-          _isScanning = false;
-        });
+        setState(() => _scanning = false);
         return;
       }
       final picked = <_PickedFile>[];
@@ -141,11 +150,8 @@ class _FilesPageState extends State<FilesPage> {
           ),
         );
       }
-      if (!mounted) {
-        return;
-      }
       setState(() {
-        _isScanning = false;
+        _scanning = false;
         _picked = picked;
       });
     } catch (e) {
@@ -153,8 +159,8 @@ class _FilesPageState extends State<FilesPage> {
         return;
       }
       setState(() {
-        _isScanning = false;
-        _scanError = '选择文件失败：${_errorMessage(e)}';
+        _scanning = false;
+        _scanError = '选择文件失败：${senErrorText(e)}';
       });
     }
   }
@@ -162,22 +168,22 @@ class _FilesPageState extends State<FilesPage> {
   // ---------------- AI 分类 ----------------
 
   Future<void> _classify() async {
-    if (_picked.isEmpty || _isClassifying) {
+    if (_picked.isEmpty || _classifying || _archiving) {
       return;
     }
     setState(() {
-      _isClassifying = true;
+      _classifying = true;
       _aiError = null;
       _archiveError = null;
     });
     try {
       final names = _picked.map((file) => file.name).toList();
-      final result = await _aiService.classifyFiles(names, _todayText());
+      final result = await _aiService.classifyFiles(names, _today());
       if (!mounted) {
         return;
       }
       setState(() {
-        _isClassifying = false;
+        _classifying = false;
         _suggestions = result;
       });
     } catch (e) {
@@ -185,8 +191,8 @@ class _FilesPageState extends State<FilesPage> {
         return;
       }
       setState(() {
-        _isClassifying = false;
-        _aiError = _errorMessage(e);
+        _classifying = false;
+        _aiError = senErrorText(e);
       });
     }
   }
@@ -206,52 +212,41 @@ class _FilesPageState extends State<FilesPage> {
   // ---------------- 归档 ----------------
 
   Future<void> _archive() async {
-    if (_suggestions.isEmpty || _isArchiving) {
+    if (_suggestions.isEmpty || _archiving) {
       return;
     }
     setState(() {
-      _isArchiving = true;
+      _archiving = true;
       _archiveError = null;
     });
     try {
-      final documentsDirectory = await getApplicationDocumentsDirectory();
-      final rootDirectory = Directory(
-        p.join(documentsDirectory.path, '作业归档'),
-      );
-      if (!await rootDirectory.exists()) {
-        await rootDirectory.create(recursive: true);
+      final documents = await getApplicationDocumentsDirectory();
+      final root = Directory(p.join(documents.path, '作业归档'));
+      if (!await root.exists()) {
+        await root.create(recursive: true);
       }
-
       final createdAt = DateTime.now().toIso8601String();
-      var archivedCount = 0;
+      var count = 0;
       for (var i = 0; i < _suggestions.length; i++) {
         final suggestion = _suggestions[i];
-        final originalName =
-            (suggestion['original_name'] as String?)?.trim() ?? '';
+        final originalName = '${suggestion['original_name'] ?? ''}'.trim();
         final picked = _matchPicked(originalName, i);
         if (picked == null) {
           continue;
         }
-        final course = (suggestion['course'] as String?)?.trim() ?? '';
+        final course = '${suggestion['course'] ?? ''}'.trim();
         final courseName = course.isEmpty ? '未分类' : course;
         final newName = _resolveNewName(
-          (suggestion['new_name'] as String?)?.trim() ?? '',
+          '${suggestion['new_name'] ?? ''}'.trim(),
           picked,
         );
-
-        final courseDirectory = Directory(
-          p.join(rootDirectory.path, _safeName(courseName)),
-        );
-        if (!await courseDirectory.exists()) {
-          await courseDirectory.create(recursive: true);
+        final courseDir = Directory(p.join(root.path, _safeName(courseName)));
+        if (!await courseDir.exists()) {
+          await courseDir.create(recursive: true);
         }
-        final targetPath = await _resolveTargetPath(
-          courseDirectory.path,
-          newName,
-        );
+        final targetPath = await _resolveTargetPath(courseDir.path, newName);
         final bytes = await picked.readBytes();
         await File(targetPath).writeAsBytes(bytes, flush: true);
-
         await DatabaseHelper.instance.insertFileRecord(<String, dynamic>{
           'original_name': picked.name,
           'archived_path': targetPath,
@@ -260,50 +255,46 @@ class _FilesPageState extends State<FilesPage> {
           'file_type': picked.extension,
           'created_at': createdAt,
         });
-        archivedCount++;
+        count++;
       }
-
       if (!mounted) {
         return;
       }
-      if (archivedCount == 0) {
+      if (count == 0) {
         setState(() {
-          _isArchiving = false;
-          _archiveError = '没有可归档的文件，请重新扫描';
+          _archiving = false;
+          _archiveError = '没有可归档的文件，请重新选择';
         });
         return;
       }
       setState(() {
-        _isArchiving = false;
+        _archiving = false;
         _picked = <_PickedFile>[];
         _suggestions = <Map<String, dynamic>>[];
       });
-      _loadRecords();
-      _showMessage('已归档$archivedCount个文件');
+      bumpDataVersion();
+      if (!mounted) {
+        return;
+      }
+      senToast(context, '已归档 $count 个文件');
     } catch (e) {
       if (!mounted) {
         return;
       }
       setState(() {
-        _isArchiving = false;
-        _archiveError = '归档失败：${_errorMessage(e)}';
+        _archiving = false;
+        _archiveError = '归档失败：${senErrorText(e)}';
       });
     }
   }
 
-  /// 保证新文件名合法且保留原扩展名。
   String _resolveNewName(String aiName, _PickedFile picked) {
-    final originalExtension = picked.extension.isEmpty
-        ? ''
-        : '.${picked.extension}';
-    final candidate = _safeName(
-      aiName.isEmpty ? picked.name : aiName,
-    );
+    final originalExtension =
+        picked.extension.isEmpty ? '' : '.${picked.extension}';
+    final candidate = _safeName(aiName.isEmpty ? picked.name : aiName);
     final candidateExtension = p.extension(candidate).toLowerCase();
-    final expectedExtension = picked.extension.toLowerCase();
-    final hasSameExtension =
-        originalExtension.isNotEmpty &&
-        candidateExtension == '.$expectedExtension';
+    final hasSameExtension = originalExtension.isNotEmpty &&
+        candidateExtension == '.${picked.extension}';
     if (!hasSameExtension && originalExtension.isNotEmpty) {
       final base = p.basenameWithoutExtension(candidate);
       return '${base.isEmpty ? p.basenameWithoutExtension(picked.name) : base}$originalExtension';
@@ -328,14 +319,16 @@ class _FilesPageState extends State<FilesPage> {
     return candidate;
   }
 
-  // ---------------- 删除归档 ----------------
-
   Future<void> _deleteRecord(Map<String, dynamic> record) async {
-    final name = (record['new_name'] as String?)?.trim() ?? '';
+    final name = '${record['new_name'] ?? ''}'.trim();
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('删除归档记录'),
+        backgroundColor: SenColors.card,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(SenMetrics.radius),
+        ),
+        title: const Text('删除归档'),
         content: Text('确定删除“$name”吗？归档文件也会一并删除。'),
         actions: [
           TextButton(
@@ -344,10 +337,7 @@ class _FilesPageState extends State<FilesPage> {
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Colors.red,
-              foregroundColor: Colors.white,
-            ),
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFD98A8A)),
             child: const Text('删除'),
           ),
         ],
@@ -357,29 +347,28 @@ class _FilesPageState extends State<FilesPage> {
       return;
     }
     try {
-      final id = (record['id'] as num).toInt();
-      await DatabaseHelper.instance.deleteFileRecord(id);
-      final archivedPath = (record['archived_path'] as String?) ?? '';
-      if (archivedPath.isNotEmpty) {
+      await DatabaseHelper.instance.deleteFileRecord((record['id'] as num).toInt());
+      final path = '${record['archived_path'] ?? ''}';
+      if (path.isNotEmpty) {
         try {
-          final file = File(archivedPath);
+          final file = File(path);
           if (await file.exists()) {
             await file.delete();
           }
         } catch (_) {
-          // 记录已删除，归档文件清理失败不影响结果。
+          // 记录已删除，本地文件清理失败不阻塞。
         }
       }
+      bumpDataVersion();
       if (!mounted) {
         return;
       }
-      _reloadRecords();
-      _showMessage('已删除归档记录');
+      senToast(context, '已删除归档记录');
     } catch (e) {
       if (!mounted) {
         return;
       }
-      _showMessage('删除失败：$e');
+      senToast(context, '删除失败：${senErrorText(e)}');
     }
   }
 
@@ -389,188 +378,152 @@ class _FilesPageState extends State<FilesPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('文件管家')),
-      body: SafeArea(
+      body: RefreshIndicator(
+        color: SenColors.green,
+        onRefresh: _loadRecords,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(SenMetrics.page),
           children: [
-            _buildIntroCard(),
-            const SizedBox(height: 16),
-            _buildScanButtons(),
-            if (_isScanning) ...[
-              const SizedBox(height: 16),
-              _buildLoadingCard('正在读取所选文件…'),
-            ],
+            StaggeredEntry(index: 0, child: _buildHeader()),
+            const SizedBox(height: SenMetrics.gap),
+            StaggeredEntry(
+              index: 1,
+              child: FilledButton.icon(
+                onPressed: _busy ? null : _scanFiles,
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                icon: _scanning
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.document_scanner_outlined, size: 19),
+                label: Text(_scanning ? '正在读取文件…' : '选择本地文件(PDF/DOCX/PPTX/TXT)'),
+              ),
+            ),
             if (_scanError != null) ...[
-              const SizedBox(height: 16),
-              _buildErrorCard(
-                title: '扫描失败',
+              const SizedBox(height: SenMetrics.gap),
+              SenErrorCard(
+                title: '选择文件失败',
                 message: _scanError!,
                 onRetry: _scanFiles,
               ),
             ],
             if (_picked.isNotEmpty) ...[
-              const SizedBox(height: 16),
+              const SizedBox(height: SenMetrics.gap),
               _buildPickedCard(),
             ],
-            if (_isClassifying) ...[
-              const SizedBox(height: 16),
-              _buildLoadingCard('正在调用AI分类与重命名…'),
+            if (_classifying) ...[
+              const SizedBox(height: SenMetrics.gap),
+              const SenPulseLoading(text: '智能体思考中…正在分类文件'),
             ],
             if (_aiError != null) ...[
-              const SizedBox(height: 16),
-              _buildErrorCard(
+              const SizedBox(height: SenMetrics.gap),
+              SenErrorCard(
                 title: 'AI分类失败',
-                message: _aiError!,
+                message: '$_aiError\n已选文件仍保留，可直接重试',
                 onRetry: _classify,
               ),
             ],
             if (_archiveError != null) ...[
-              const SizedBox(height: 16),
-              _buildErrorCard(
+              const SizedBox(height: SenMetrics.gap),
+              SenErrorCard(
                 title: '归档失败',
                 message: _archiveError!,
                 onRetry: _archive,
               ),
             ],
             if (_suggestions.isNotEmpty) ...[
-              const SizedBox(height: 16),
+              const SizedBox(height: SenMetrics.gap),
               _buildSuggestionCard(),
             ],
             const SizedBox(height: 24),
-            const Text(
-              '已归档文件',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            _buildArchivedSection(),
+            const SenSectionTitle(title: '已归档文件', icon: Icons.folder_open_outlined),
+            _buildRecords(),
+            const SizedBox(height: 24),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildCard({required Widget child}) {
-    return Card(
-      elevation: 0,
-      color: Colors.white,
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: Colors.grey[200]!),
-      ),
-      child: Padding(padding: const EdgeInsets.all(16), child: child),
-    );
-  }
-
-  Widget _buildIntroCard() {
-    return _buildCard(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Icon(Icons.folder_open_outlined, size: 20, color: Colors.teal),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              '选择本地作业文件（PDF/DOCX/PPTX/TXT），AI识别课程与作业并生成规范文件名，归档到应用本地目录',
-              style: TextStyle(
-                fontSize: 13,
-                height: 1.5,
-                color: Colors.grey[700],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildScanButtons() {
-    return Column(
-      children: [
-        FilledButton.icon(
-          onPressed: _isBusy ? null : _scanFiles,
-          style: FilledButton.styleFrom(
-            backgroundColor: Colors.teal,
-            foregroundColor: Colors.white,
-            minimumSize: const Size.fromHeight(48),
-          ),
-          icon: const Icon(Icons.document_scanner_outlined),
-          label: const Text('扫描本地作业文件'),
+  Widget _buildHeader() {
+    final pending = _picked.length;
+    final archived = _records.length;
+    final total = pending + archived;
+    final ratio = total == 0 ? 0.0 : archived / total;
+    return Container(
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: <Color>[Color(0xFFF3F7F0), Color(0xFFFFFDF9)],
         ),
-      ],
-    );
-  }
-
-  Widget _buildLoadingCard(String text) {
-    return _buildCard(
+        borderRadius: BorderRadius.circular(SenMetrics.radius),
+        border: Border.all(color: SenColors.line),
+      ),
+      padding: const EdgeInsets.all(16),
       child: Row(
         children: [
-          const SizedBox(
-            width: 20,
-            height: 20,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
+          const SenCat(size: 64, showBowl: false),
           const SizedBox(width: 12),
-          Expanded(child: Text(text, style: const TextStyle(fontSize: 13))),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildErrorCard({
-    required String title,
-    required String message,
-    required VoidCallback onRetry,
-  }) {
-    return Card(
-      elevation: 0,
-      color: Colors.white,
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: Colors.red.withValues(alpha: 0.3)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.error_outline, size: 20, color: Colors.red[400]),
-                const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: const <Widget>[
                 Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
+                  '把作业文件收进小抽屉',
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: SenColors.textDark,
+                  ),
+                ),
+                SizedBox(height: 4),
+                Text(
+                  'AI 识别课程与作业，生成规范文件名后归档到应用目录',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    height: 1.5,
+                    color: SenColors.textBody,
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 10),
-            Text(
-              message,
-              style: TextStyle(
-                fontSize: 13,
-                height: 1.5,
-                color: Colors.grey[700],
-              ),
+          ),
+          const SizedBox(width: 8),
+          SenProgressRing(
+            value: ratio,
+            size: 66,
+            stroke: 7,
+            center: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  '$archived',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: SenColors.textDark,
+                  ),
+                ),
+                const Text(
+                  '已归档',
+                  style: TextStyle(fontSize: 8.5, color: SenColors.textMuted),
+                ),
+              ],
             ),
-            const SizedBox(height: 12),
-            FilledButton.tonalIcon(
-              onPressed: _isBusy ? null : onRetry,
-              icon: const Icon(Icons.refresh, size: 18),
-              label: const Text('重试'),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildPickedCard() {
-    return _buildCard(
+    return SenCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -578,33 +531,48 @@ class _FilesPageState extends State<FilesPage> {
             children: [
               const Text(
                 '待处理文件',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: SenColors.textDark,
+                ),
               ),
-              const SizedBox(width: 8),
-              Text(
-                '${_picked.length} 个',
-                style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-              ),
+              const SizedBox(width: 6),
+              SenTag(text: '${_picked.length} 个', color: SenColors.sky),
             ],
           ),
-          const SizedBox(height: 12),
-          Column(
-            children: [
-              for (var i = 0; i < _picked.length; i++) ...[
-                _buildPickedItem(_picked[i]),
-                if (i < _picked.length - 1) const SizedBox(height: 10),
-              ],
-            ],
-          ),
-          const SizedBox(height: 16),
-          FilledButton.icon(
-            onPressed: _isBusy ? null : _classify,
-            style: FilledButton.styleFrom(
-              backgroundColor: Colors.teal,
-              foregroundColor: Colors.white,
-              minimumSize: const Size.fromHeight(48),
+          const SizedBox(height: 10),
+          for (var i = 0; i < _picked.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.insert_drive_file_outlined,
+                    size: 16,
+                    color: SenColors.textMuted,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _picked[i].name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12, color: SenColors.textDark),
+                    ),
+                  ),
+                  Text(
+                    '.${_picked[i].extension} · ${_formatSize(_picked[i].size)}',
+                    style: const TextStyle(fontSize: 10.5, color: SenColors.textMuted),
+                  ),
+                ],
+              ),
             ),
-            icon: const Icon(Icons.auto_awesome, size: 18),
+          const SizedBox(height: 4),
+          FilledButton.icon(
+            onPressed: _busy ? null : _classify,
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+            icon: const Icon(Icons.auto_awesome, size: 17),
             label: const Text('AI智能分类并重命名'),
           ),
         ],
@@ -612,54 +580,65 @@ class _FilesPageState extends State<FilesPage> {
     );
   }
 
-  Widget _buildPickedItem(_PickedFile file) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(Icons.insert_drive_file_outlined, size: 18, color: Colors.grey[500]),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            file.name,
-            style: const TextStyle(fontSize: 13),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Text(
-          '${file.extension.isEmpty ? '无扩展名' : '.${file.extension}'} · ${_formatSize(file.size)}',
-          style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-        ),
-      ],
-    );
-  }
-
   Widget _buildSuggestionCard() {
-    return _buildCard(
+    return SenCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            'AI归档建议',
-            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+            'AI 归档建议',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: SenColors.textDark,
+            ),
           ),
           const SizedBox(height: 12),
-          Column(
-            children: [
-              for (var i = 0; i < _suggestions.length; i++) ...[
-                _buildSuggestionItem(_suggestions[i]),
-                if (i < _suggestions.length - 1) const SizedBox(height: 12),
-              ],
-            ],
-          ),
-          const SizedBox(height: 16),
-          FilledButton.icon(
-            onPressed: _isBusy ? null : _archive,
-            style: FilledButton.styleFrom(
-              backgroundColor: Colors.teal,
-              foregroundColor: Colors.white,
-              minimumSize: const Size.fromHeight(48),
+          for (var i = 0; i < _suggestions.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: StaggeredEntry(
+                index: i,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${_suggestions[i]['original_name'] ?? ''}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: SenColors.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(Icons.arrow_forward, size: 14, color: SenColors.green),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '${_suggestions[i]['new_name'] ?? ''}',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: SenColors.textDark,
+                            ),
+                          ),
+                        ),
+                        SenTag(
+                          text: '${_suggestions[i]['course'] ?? '未分类'}',
+                          color: SenColors.done,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             ),
-            icon: _isArchiving
+          FilledButton.icon(
+            onPressed: _busy ? null : _archive,
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+            icon: _archiving
                 ? const SizedBox(
                     width: 16,
                     height: 16,
@@ -669,194 +648,118 @@ class _FilesPageState extends State<FilesPage> {
                     ),
                   )
                 : const Icon(Icons.save_alt, size: 18),
-            label: Text(_isArchiving ? '正在归档…' : '确认归档'),
+            label: Text(_archiving ? '正在归档…' : '确认归档'),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildSuggestionItem(Map<String, dynamic> suggestion) {
-    final originalName = (suggestion['original_name'] as String?) ?? '';
-    final newName = (suggestion['new_name'] as String?) ?? '';
-    final course = (suggestion['course'] as String?) ?? '';
+  Widget _buildRecords() {
+    if (_recordsLoading) {
+      return const Padding(
+        padding: EdgeInsets.only(top: 8),
+        child: SenPulseLoading(text: '正在读取归档记录…'),
+      );
+    }
+    if (_recordsError != null) {
+      return SenErrorCard(
+        title: '归档记录加载失败',
+        message: _recordsError!,
+        onRetry: _loadRecords,
+      );
+    }
+    if (_records.isEmpty) {
+      return SenEmptyState(
+        message: '还没有归档文件\n点上方按钮选择作业文件，让 AI 帮你归类',
+        actionLabel: '选择本地文件',
+        onAction: _busy ? null : _scanFiles,
+        showBowl: true,
+      );
+    }
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          originalName,
-          style: TextStyle(fontSize: 13, color: Colors.grey[600]),
-        ),
-        const SizedBox(height: 4),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Icon(Icons.arrow_forward, size: 16, color: Colors.teal),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                newName,
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          decoration: BoxDecoration(
-            color: Colors.teal.withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(8),
+        for (var i = 0; i < _records.length; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: StaggeredEntry(index: i, child: _buildRecordItem(_records[i])),
           ),
-          child: Text(
-            course.isEmpty ? '未分类' : course,
-            style: const TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: Colors.teal,
-            ),
-          ),
-        ),
       ],
     );
   }
 
-  Widget _buildArchivedSection() {
-    return FutureBuilder<List<Map<String, dynamic>>>(
-      future: _recordsFuture,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return _buildCard(
-            child: const SizedBox(
-              height: 80,
-              child: Center(child: CircularProgressIndicator()),
+  Widget _buildRecordItem(Map<String, dynamic> record) {
+    final newName = '${record['new_name'] ?? ''}'.trim();
+    final course = '${record['course_category'] ?? ''}'.trim();
+    final archivedPath = '${record['archived_path'] ?? ''}'.trim();
+    final createdAt = '${record['created_at'] ?? ''}';
+    final dateText = createdAt.contains('T')
+        ? createdAt.split('T').first
+        : createdAt;
+    return SenCard(
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: SenColors.lilac.withValues(alpha: 0.5),
+              borderRadius: BorderRadius.circular(12),
             ),
-          );
-        }
-        if (snapshot.hasError) {
-          return _buildErrorCard(
-            title: '已归档文件加载失败',
-            message: '${snapshot.error}',
-            onRetry: _reloadRecords,
-          );
-        }
-        final records = snapshot.data ?? const <Map<String, dynamic>>[];
-        if (records.isEmpty) {
-          return _buildCard(
+            alignment: Alignment.center,
+            child: const Icon(Icons.description_outlined, size: 17, color: SenColors.textDark),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  Icons.folder_open_outlined,
-                  size: 48,
-                  color: Colors.grey[400],
-                ),
-                const SizedBox(height: 12),
                 Text(
-                  '还没有归档文件，点击上方按钮选择作业文件',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 13, color: Colors.grey[700]),
+                  newName.isEmpty ? '${record['original_name'] ?? ''}' : newName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: SenColors.textDark,
+                  ),
                 ),
-              ],
-            ),
-          );
-        }
-        return Column(
-          children: [
-            for (var i = 0; i < records.length; i++) ...[
-              _buildArchivedItem(records[i]),
-              if (i < records.length - 1) const SizedBox(height: 16),
-            ],
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _buildArchivedItem(Map<String, dynamic> record) {
-    final newName = (record['new_name'] as String?)?.trim() ?? '';
-    final course = (record['course_category'] as String?)?.trim() ?? '';
-    final archivedPath = (record['archived_path'] as String?)?.trim() ?? '';
-    final createdAt = (record['created_at'] as String?)?.trim() ?? '';
-    final displayName = newName.isEmpty
-        ? ((record['original_name'] as String?) ?? '')
-        : newName;
-    return Card(
-      elevation: 0,
-      color: Colors.white,
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: Colors.grey[200]!),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    displayName,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    SenTag(text: course.isEmpty ? '未分类' : course, color: SenColors.done),
+                    const SizedBox(width: 6),
+                    Text(
+                      dateText,
+                      style: const TextStyle(fontSize: 10, color: SenColors.textMuted),
                     ),
-                  ),
+                  ],
                 ),
-                IconButton(
-                  onPressed: () => _deleteRecord(record),
-                  icon: Icon(Icons.delete_outline, color: Colors.red[400]),
-                  tooltip: '删除',
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.teal.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    course.isEmpty ? '未分类' : course,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.teal,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    createdAt,
-                    style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-                  ),
+                const SizedBox(height: 4),
+                Text(
+                  '归档路径：$archivedPath',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 9.5, color: SenColors.textMuted),
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            Text(
-              '归档路径：$archivedPath',
-              style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-            ),
-          ],
-        ),
+          ),
+          IconButton(
+            onPressed: () => _deleteRecord(record),
+            icon: const Icon(Icons.delete_outline, size: 18),
+            color: SenColors.textMuted,
+            tooltip: '删除',
+          ),
+        ],
       ),
     );
   }
 }
 
-/// 待归档文件：名称、扩展名、大小与读取字节的回调。
+/// 待归档文件：名称、扩展名、大小与读取字节回调。
 class _PickedFile {
   _PickedFile({
     required this.name,

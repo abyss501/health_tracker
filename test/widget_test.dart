@@ -3,30 +3,30 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:health_tracker/main.dart';
 
 void main() {
-  testWidgets('应用启动后展示底部导航的三个 Tab', (WidgetTester tester) async {
-    await tester.pumpWidget(const HomeworkAgentApp());
+  testWidgets('启动后展示四个底部导航 Tab', (WidgetTester tester) async {
+    await tester.pumpWidget(const PersonalAgentApp());
     await tester.pump();
 
-    expect(find.text('作业看板'), findsWidgets);
-    expect(find.text('文件管家'), findsWidgets);
-    expect(find.text('进度提醒'), findsWidgets);
+    expect(find.text('看板'), findsWidgets);
+    expect(find.text('文件'), findsWidgets);
+    expect(find.text('日程'), findsWidgets);
+    expect(find.text('智能体'), findsWidgets);
   });
 
-  testWidgets('底部导航可以在三个页面间切换且不崩溃', (WidgetTester tester) async {
-    await tester.pumpWidget(const HomeworkAgentApp());
+  testWidgets('在四个 Tab 间切换不崩溃（无数据库时展示错误卡片）', (WidgetTester tester) async {
+    await tester.pumpWidget(const PersonalAgentApp());
     await tester.pump();
 
-    await tester.tap(find.text('文件管家').last);
+    await tester.tap(find.text('文件').last);
     await tester.pump();
-    // 测试环境没有 SQLite 插件，验证页面走错误卡片而不是崩溃。
-    expect(find.text('已归档文件加载失败'), findsOneWidget);
+    expect(find.text('归档记录加载失败'), findsOneWidget);
 
-    await tester.tap(find.text('进度提醒').last);
+    await tester.tap(find.text('日程').last);
     await tester.pump();
-    expect(find.text('进度提醒'), findsWidgets);
+    expect(find.text('日程加载失败'), findsOneWidget);
 
-    await tester.tap(find.text('作业看板').last);
+    await tester.tap(find.text('智能体').last);
     await tester.pump();
-    expect(find.text('作业看板'), findsWidgets);
+    expect(find.text('让智能体解析'), findsOneWidget);
   });
 }

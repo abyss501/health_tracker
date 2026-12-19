@@ -1,9 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app_state.dart';
 import '../database_helper.dart';
 import '../services/ai_service.dart';
+import '../theme/sen_theme.dart';
+import '../widgets/sen_art.dart';
+import '../widgets/sen_widgets.dart';
+import 'add_homework_page.dart';
 
-/// 事务详情：信息展示、材料核对、进度步骤、AI拆解与状态操作。
+/// 事务详情：信息、材料核对、进度步骤、AI 拆解与 Agent 提醒。
 class HomeworkDetailPage extends StatefulWidget {
   const HomeworkDetailPage({super.key, required this.taskId});
 
@@ -18,11 +23,15 @@ class _DetailData {
     required this.task,
     required this.materials,
     required this.steps,
+    required this.prefs,
   });
 
   final Map<String, dynamic> task;
   final List<Map<String, dynamic>> materials;
   final List<Map<String, dynamic>> steps;
+  final Map<String, dynamic> prefs;
+
+  String get doneStyle => '${prefs['done_style'] ?? 'strikethrough'}';
 }
 
 class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
@@ -30,8 +39,8 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
   final TextEditingController _materialController = TextEditingController();
 
   _DetailData? _data;
-  bool _isLoading = true;
-  bool _isSplitting = false;
+  bool _loading = true;
+  bool _splitting = false;
   bool _hideAgentTip = false;
   String? _loadError;
   String? _splitError;
@@ -49,68 +58,59 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
     super.dispose();
   }
 
-  void _showMessage(String message) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  String _errorMessage(Object error) {
-    final message = error.toString();
-    if (message.startsWith('Exception: ')) {
-      return message.substring('Exception: '.length);
-    }
-    return message;
-  }
-
   Future<void> _load() async {
-    setState(() {
-      _isLoading = true;
-      _loadError = null;
-    });
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _loadError = null;
+      });
+    }
     try {
       final task = await DatabaseHelper.instance.queryTaskById(widget.taskId);
       if (task == null) {
         throw Exception('任务不存在或已被删除');
       }
-      final materials = await DatabaseHelper.instance
-          .queryMaterialsByTask(widget.taskId);
+      final materials =
+          await DatabaseHelper.instance.queryMaterialsByTask(widget.taskId);
       final steps =
           await DatabaseHelper.instance.queryStepsByTask(widget.taskId);
+      final prefs = await DatabaseHelper.instance.getUserPreferences();
       if (!mounted) {
         return;
       }
       setState(() {
-        _data = _DetailData(task: task, materials: materials, steps: steps);
-        _isLoading = false;
+        _data = _DetailData(
+          task: task,
+          materials: materials,
+          steps: steps,
+          prefs: prefs,
+        );
+        _loading = false;
       });
     } catch (e) {
       if (!mounted) {
         return;
       }
       setState(() {
-        _isLoading = false;
-        _loadError = _errorMessage(e);
+        _loading = false;
+        _loadError = senErrorText(e);
       });
     }
   }
 
-  // ---------------- AI 拆解 ----------------
-
   Future<void> _aiSplit() async {
-    if (_isSplitting || _data == null) {
+    if (_splitting || _data == null) {
       return;
     }
     setState(() {
-      _isSplitting = true;
+      _splitting = true;
       _splitError = null;
     });
     try {
       final newSteps = await _aiService.splitSteps(_data!.task);
       final doneCount =
           _data!.steps.where((s) => (s['is_done'] as num? ?? 0) == 1).length;
-      await DatabaseHelper.instance
-          .deleteUnfinishedStepsByTask(widget.taskId);
+      await DatabaseHelper.instance.deleteUnfinishedStepsByTask(widget.taskId);
       final createdAt = DateTime.now().toIso8601String();
       for (var i = 0; i < newSteps.length; i++) {
         await DatabaseHelper.instance.insertStep(<String, dynamic>{
@@ -121,45 +121,49 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
           'created_at': createdAt,
         });
       }
+      bumpDataVersion();
       if (!mounted) {
         return;
       }
       setState(() {
-        _isSplitting = false;
+        _splitting = false;
         _hideAgentTip = true;
       });
       await _load();
-      _showMessage('AI已生成 ${newSteps.length} 个新步骤');
+      if (!mounted) {
+        return;
+      }
+      senToast(context, 'AI 已生成 ${newSteps.length} 个新步骤');
     } catch (e) {
       if (!mounted) {
         return;
       }
       setState(() {
-        _isSplitting = false;
-        _splitError = _errorMessage(e);
+        _splitting = false;
+        _splitError = senErrorText(e);
       });
     }
   }
 
-  // ---------------- 材料 / 步骤 / 状态 ----------------
-
-  Future<void> _toggleMaterial(Map<String, dynamic> material, bool value) async {
+  Future<void> _toggleMaterial(Map<String, dynamic> material) async {
+    final ready = (material['is_ready'] as num? ?? 0) == 1;
     try {
       await DatabaseHelper.instance
-          .updateMaterialReady((material['id'] as num).toInt(), value);
+          .updateMaterialReady((material['id'] as num).toInt(), !ready);
+      bumpDataVersion();
       await _load();
     } catch (e) {
       if (!mounted) {
         return;
       }
-      _showMessage('更新材料状态失败：${_errorMessage(e)}');
+      senToast(context, '更新材料状态失败：${senErrorText(e)}');
     }
   }
 
   Future<void> _addMaterial() async {
     final text = _materialController.text.trim();
     if (text.isEmpty) {
-      _showMessage('请输入材料名称');
+      senToast(context, '请输入材料名称');
       return;
     }
     try {
@@ -170,27 +174,28 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
         'created_at': DateTime.now().toIso8601String(),
       });
       _materialController.clear();
+      bumpDataVersion();
       await _load();
     } catch (e) {
       if (!mounted) {
         return;
       }
-      setState(() {
-        _materialError = '添加材料失败：${_errorMessage(e)}';
-      });
+      setState(() => _materialError = '添加材料失败：${senErrorText(e)}');
     }
   }
 
-  Future<void> _toggleStep(Map<String, dynamic> step, bool value) async {
+  Future<void> _toggleStep(Map<String, dynamic> step) async {
+    final done = (step['is_done'] as num? ?? 0) == 1;
     try {
       await DatabaseHelper.instance
-          .updateStepDone((step['id'] as num).toInt(), value);
+          .updateStepDone((step['id'] as num).toInt(), !done);
+      bumpDataVersion();
       await _load();
     } catch (e) {
       if (!mounted) {
         return;
       }
-      _showMessage('更新步骤状态失败：${_errorMessage(e)}');
+      senToast(context, '更新步骤失败：${senErrorText(e)}');
     }
   }
 
@@ -209,25 +214,26 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
               : DatabaseHelper.statusDone,
         },
       );
+      bumpDataVersion();
       await _load();
     } catch (e) {
       if (!mounted) {
         return;
       }
-      _showMessage('更新状态失败：${_errorMessage(e)}');
+      senToast(context, '更新状态失败：${senErrorText(e)}');
     }
   }
 
   Future<void> _deleteTask() async {
-    final task = _data?.task;
-    if (task == null) {
-      return;
-    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        backgroundColor: SenColors.card,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(SenMetrics.radius),
+        ),
         title: const Text('删除事务'),
-        content: const Text('确定删除该事务吗？其步骤与材料清单会一并删除。'),
+        content: const Text('确定删除吗？其步骤与材料清单会一并删除。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -235,10 +241,7 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Colors.red,
-              foregroundColor: Colors.white,
-            ),
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFD98A8A)),
             child: const Text('删除'),
           ),
         ],
@@ -249,155 +252,89 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
     }
     try {
       await DatabaseHelper.instance.deleteTask(widget.taskId);
+      bumpDataVersion();
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('已删除事务')),
-      );
+      senToast(context, '已删除事务');
       Navigator.of(context).pop();
     } catch (e) {
       if (!mounted) {
         return;
       }
-      _showMessage('删除失败：${_errorMessage(e)}');
+      senToast(context, '删除失败：${senErrorText(e)}');
     }
   }
-
-  // ---------------- 界面 ----------------
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('事务详情')),
+      appBar: AppBar(
+        title: const Text('事务详情'),
+        actions: [
+          if (_data != null)
+            IconButton(
+              tooltip: '编辑',
+              onPressed: () async {
+                await Navigator.of(context).push(
+                  senRoute<void>(
+                    AddHomeworkPage(task: _data!.task),
+                  ),
+                );
+                if (mounted) {
+                  await _load();
+                }
+              },
+              icon: const Icon(Icons.edit_outlined, size: 20),
+            ),
+        ],
+      ),
       body: _buildBody(),
     );
   }
 
   Widget _buildBody() {
-    if (_isLoading) {
-      return const Center(child: CircularProgressIndicator());
+    if (_loading) {
+      return const Padding(
+        padding: EdgeInsets.all(SenMetrics.page),
+        child: SenPulseLoading(text: '正在打开事务详情…'),
+      );
     }
     if (_loadError != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.error_outline, size: 48, color: Colors.red[400]),
-              const SizedBox(height: 12),
-              Text(
-                '加载失败：$_loadError',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13, color: Colors.grey[700]),
-              ),
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                onPressed: _load,
-                icon: const Icon(Icons.refresh, size: 18),
-                label: const Text('重试'),
-              ),
-            ],
-          ),
-        ),
+      return Padding(
+        padding: const EdgeInsets.all(SenMetrics.page),
+        child: SenErrorCard(title: '详情加载失败', message: _loadError!, onRetry: _load),
       );
     }
     final data = _data!;
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(SenMetrics.page),
       children: [
-        _buildInfoCard(data.task),
-        const SizedBox(height: 16),
-        _buildStatusButtons(data.task),
+        StaggeredEntry(index: 0, child: _buildInfoCard(data)),
+        const SizedBox(height: SenMetrics.gap),
         if (_shouldShowAgentTip(data.task) && !_hideAgentTip) ...[
-          const SizedBox(height: 16),
-          _buildAgentTipCard(data.task),
+          StaggeredEntry(index: 1, child: _buildAgentTip(data.task)),
+          const SizedBox(height: SenMetrics.gap),
         ],
-        if (_isSplitting) ...[
-          const SizedBox(height: 16),
-          _buildLoadingCard('正在调用AI拆解进度…'),
+        if (_splitting) ...[
+          const SenPulseLoading(text: '智能体思考中…正在拆解步骤'),
+          const SizedBox(height: SenMetrics.gap),
         ],
         if (_splitError != null) ...[
-          const SizedBox(height: 16),
-          _buildErrorCard(_splitError!, _aiSplit),
-        ],
-        const SizedBox(height: 16),
-        _buildMaterialsCard(data),
-        const SizedBox(height: 16),
-        _buildStepsCard(data),
-        const SizedBox(height: 24),
-      ],
-    );
-  }
-
-  Widget _buildCard({required Widget child}) {
-    return Card(
-      elevation: 0,
-      color: Colors.white,
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: Colors.grey[200]!),
-      ),
-      child: Padding(padding: const EdgeInsets.all(16), child: child),
-    );
-  }
-
-  Widget _buildLoadingCard(String text) {
-    return _buildCard(
-      child: Row(
-        children: [
-          const SizedBox(
-            width: 20,
-            height: 20,
-            child: CircularProgressIndicator(strokeWidth: 2),
+          SenErrorCard(
+            title: 'AI拆解失败',
+            message: _splitError!,
+            onRetry: _aiSplit,
           ),
-          const SizedBox(width: 12),
-          Expanded(child: Text(text, style: const TextStyle(fontSize: 13))),
+          const SizedBox(height: SenMetrics.gap),
         ],
-      ),
-    );
-  }
-
-  Widget _buildErrorCard(String message, VoidCallback onRetry) {
-    return Card(
-      elevation: 0,
-      color: Colors.white,
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: Colors.red.withValues(alpha: 0.3)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.error_outline, size: 20, color: Colors.red[400]),
-                const SizedBox(width: 8),
-                const Text(
-                  '操作失败',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Text(
-              message,
-              style: TextStyle(fontSize: 13, height: 1.5, color: Colors.grey[700]),
-            ),
-            const SizedBox(height: 12),
-            FilledButton.tonalIcon(
-              onPressed: onRetry,
-              icon: const Icon(Icons.refresh, size: 18),
-              label: const Text('重试'),
-            ),
-          ],
-        ),
-      ),
+        StaggeredEntry(index: 2, child: _buildMaterialsCard(data)),
+        const SizedBox(height: SenMetrics.gap),
+        StaggeredEntry(index: 3, child: _buildStepsCard(data)),
+        const SizedBox(height: SenMetrics.gap),
+        StaggeredEntry(index: 4, child: _buildActions(data)),
+        const SizedBox(height: 28),
+      ],
     );
   }
 
@@ -412,55 +349,148 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
     return deadline.difference(DateTime.now()) <= DatabaseHelper.urgentWindow;
   }
 
-  Widget _buildAgentTipCard(Map<String, dynamic> task) {
-    final days = DatabaseHelper.daysLeft(task['deadline']);
-    final label = _taskLabel(task);
-    final remainText =
-        days != null && days >= 1 ? '截止还剩 $days 天' : '已临近截止或逾期';
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.teal.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.teal.withValues(alpha: 0.3)),
-      ),
+  String _label(Map<String, dynamic> task) {
+    final course = '${task['course'] ?? ''}'.trim();
+    final title = '${task['title'] ?? ''}'.trim();
+    return course.isEmpty ? title : '$course-$title';
+  }
+
+  Widget _buildInfoCard(_DetailData data) {
+    final task = data.task;
+    final done = task['status'] == DatabaseHelper.statusDone;
+    final type = '${task['type'] ?? '作业'}';
+    final priority = '${task['priority'] ?? '中'}';
+    return SenCard(
+      color: senTaskColor(mode: 'category', type: type, priority: priority)
+          .withValues(alpha: 0.22),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(Icons.smart_toy_outlined, size: 20, color: Colors.teal),
+              SenTag(text: type, color: senTypeColor(type)),
+              const SizedBox(width: 6),
+              SenTag(text: '$priority优先', color: senPriorityColor(priority)),
+              const SizedBox(width: 6),
+              SenTag(
+                text: done ? '已完成' : '进行中',
+                color: done ? SenColors.done : Colors.white.withValues(alpha: 0.8),
+              ),
+              const Spacer(),
+              Text(
+                DatabaseHelper.countdownLabel(task['deadline']),
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: done ? SenColors.textMuted : const Color(0xFFC97B7B),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            _label(task),
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: done ? SenColors.textMuted : SenColors.textDark,
+              decoration: done ? TextDecoration.lineThrough : null,
+            ),
+          ),
+          const SizedBox(height: 12),
+          _buildInfoLine(Icons.schedule, '截止时间', '${task['deadline'] ?? '未设置'}'),
+          if ('${task['location'] ?? ''}'.trim().isNotEmpty)
+            _buildInfoLine(Icons.place_outlined, '地点', '${task['location']}'),
+          if ('${task['submit_format'] ?? ''}'.trim().isNotEmpty)
+            _buildInfoLine(Icons.description_outlined, '提交格式', '${task['submit_format']}'),
+          if ('${task['submit_platform'] ?? ''}'.trim().isNotEmpty)
+            _buildInfoLine(Icons.cloud_upload_outlined, '提交平台', '${task['submit_platform']}'),
+          if ('${task['note'] ?? ''}'.trim().isNotEmpty)
+            _buildInfoLine(Icons.sticky_note_2_outlined, '备注', '${task['note']}'),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInfoLine(IconData icon, String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 14, color: SenColors.textMuted),
+          const SizedBox(width: 6),
+          SizedBox(
+            width: 62,
+            child: Text(
+              label,
+              style: const TextStyle(fontSize: 11.5, color: SenColors.textMuted),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(
+                fontSize: 12,
+                height: 1.5,
+                color: SenColors.textDark,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAgentTip(Map<String, dynamic> task) {
+    final days = DatabaseHelper.daysLeft(task['deadline']);
+    final remainText =
+        days != null && days >= 1 ? '截止还剩 $days 天' : '已临近截止或逾期';
+    return Container(
+      decoration: BoxDecoration(
+        color: SenColors.done.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(SenMetrics.radius),
+        border: Border.all(color: SenColors.greenLight),
+      ),
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const SenCat(size: 40, showBowl: false),
               const SizedBox(width: 8),
               const Text(
-                'Agent主动提醒',
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                'Agent 主动提醒',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: SenColors.textDark,
+                ),
               ),
             ],
           ),
           const SizedBox(height: 8),
           Text(
-            '距离【$label】$remainText，还有未完成的步骤。需要我帮你拆解剩余进度吗？',
-            style: TextStyle(fontSize: 13, height: 1.5, color: Colors.grey[700]),
+            '距离【${_label(task)}】$remainText，还有未完成的步骤。需要我帮你拆解剩余进度吗？',
+            style: const TextStyle(
+              fontSize: 12,
+              height: 1.6,
+              color: SenColors.textBody,
+            ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           Row(
             children: [
               FilledButton.icon(
-                onPressed: _isSplitting ? null : _aiSplit,
-                style: FilledButton.styleFrom(
-                  backgroundColor: Colors.teal,
-                  foregroundColor: Colors.white,
-                ),
+                onPressed: _splitting ? null : _aiSplit,
+                style: FilledButton.styleFrom(minimumSize: const Size(0, 38)),
                 icon: const Icon(Icons.auto_awesome, size: 16),
                 label: const Text('帮我拆解'),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 8),
               TextButton(
-                onPressed: () {
-                  setState(() {
-                    _hideAgentTip = true;
-                  });
-                },
+                onPressed: () => setState(() => _hideAgentTip = true),
                 child: const Text('暂不需要'),
               ),
             ],
@@ -470,221 +500,73 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
     );
   }
 
-  String _taskLabel(Map<String, dynamic> task) {
-    final course = ((task['course'] as String?) ?? '').trim();
-    final title = ((task['title'] as String?) ?? '').trim();
-    return course.isEmpty ? title : '$course-$title';
-  }
-
-  Widget _buildInfoCard(Map<String, dynamic> task) {
-    final done = task['status'] == DatabaseHelper.statusDone;
-    final priority = ((task['priority'] as String?) ?? '中').trim();
-    return _buildCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              _buildBadge(
-                '${task['type'] ?? '作业'}',
-                Colors.teal.withValues(alpha: 0.12),
-                Colors.teal,
-              ),
-              const SizedBox(width: 8),
-              _buildBadge(
-                '$priority优先级',
-                priority == '高'
-                    ? Colors.red.withValues(alpha: 0.12)
-                    : priority == '低'
-                        ? Colors.green.withValues(alpha: 0.12)
-                        : Colors.orange.withValues(alpha: 0.12),
-                priority == '高'
-                    ? Colors.red
-                    : priority == '低'
-                        ? Colors.green
-                        : Colors.orange,
-              ),
-              _buildBadge(
-                done ? '已完成' : '进行中',
-                done
-                    ? Colors.green.withValues(alpha: 0.12)
-                    : Colors.teal.withValues(alpha: 0.12),
-                done ? Colors.green : Colors.teal,
-              ),
-              const Spacer(),
-              Text(
-                DatabaseHelper.countdownLabel(task['deadline']),
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: done ? Colors.grey[500] : Colors.red[400],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            _taskLabel(task),
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 12),
-          _buildInfoLine('截止时间', '${task['deadline'] ?? '未设置'}'),
-          if (_text(task['location']).isNotEmpty)
-            _buildInfoLine('地点', _text(task['location'])),
-          if (_text(task['submit_format']).isNotEmpty)
-            _buildInfoLine('提交格式', _text(task['submit_format'])),
-          if (_text(task['submit_platform']).isNotEmpty)
-            _buildInfoLine('提交平台', _text(task['submit_platform'])),
-          if (_text(task['note']).isNotEmpty)
-            _buildInfoLine('备注', _text(task['note'])),
-        ],
-      ),
-    );
-  }
-
-  String _text(Object? value) => (value?.toString() ?? '').trim();
-
-  Widget _buildInfoLine(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 72,
-            child: Text(
-              label,
-              style: TextStyle(fontSize: 13, color: Colors.grey[500]),
-            ),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              style: const TextStyle(fontSize: 13, height: 1.4),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBadge(String text, Color background, Color foreground) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
-          color: foreground,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildStatusButtons(Map<String, dynamic> task) {
-    final done = task['status'] == DatabaseHelper.statusDone;
-    return Row(
-      children: [
-        Expanded(
-          child: FilledButton.icon(
-            onPressed: _toggleStatus,
-            style: FilledButton.styleFrom(
-              backgroundColor: done ? Colors.orange : Colors.teal,
-              foregroundColor: Colors.white,
-              minimumSize: const Size.fromHeight(44),
-            ),
-            icon: Icon(
-              done ? Icons.undo : Icons.check_circle_outline,
-              size: 18,
-            ),
-            label: Text(done ? '恢复为进行中' : '标记完成'),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: OutlinedButton.icon(
-            onPressed: _deleteTask,
-            style: OutlinedButton.styleFrom(
-              foregroundColor: Colors.red,
-              minimumSize: const Size.fromHeight(44),
-            ),
-            icon: const Icon(Icons.delete_outline, size: 18),
-            label: const Text('删除事务'),
-          ),
-        ),
-      ],
-    );
-  }
-
   Widget _buildMaterialsCard(_DetailData data) {
     final materials = data.materials;
-    return _buildCard(
+    final readyCount =
+        materials.where((m) => (m['is_ready'] as num? ?? 0) == 1).length;
+    return SenCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(
-                Icons.inventory_2_outlined,
-                size: 18,
-                color: Colors.teal,
-              ),
-              const SizedBox(width: 8),
+              const Icon(Icons.inventory_2_outlined, size: 17, color: SenColors.green),
+              const SizedBox(width: 6),
               const Text(
                 '材料清单',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: SenColors.textDark,
+                ),
               ),
               const Spacer(),
               if (materials.isNotEmpty)
-                Text(
-                  '${materials.where((m) => (m['is_ready'] as num? ?? 0) == 1).length}/${materials.length} 已备齐',
-                  style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                SenTag(
+                  text: '$readyCount/${materials.length} 已备齐',
+                  color: readyCount == materials.length
+                      ? SenColors.done
+                      : SenColors.warm,
                 ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           if (materials.isEmpty)
-            Text(
+            const Text(
               '暂无材料清单，可手动添加或通过导入文档自动生成',
-              style: TextStyle(fontSize: 13, color: Colors.grey[500]),
+              style: TextStyle(fontSize: 12, color: SenColors.textMuted),
             )
           else
-            for (var i = 0; i < materials.length; i++) ...[
-              _buildMaterialRow(materials[i]),
-              if (i < materials.length - 1) const SizedBox(height: 4),
-            ],
+            for (final material in materials) _buildCheckRow(
+              title: '${material['material_name'] ?? ''}',
+              done: (material['is_ready'] as num? ?? 0) == 1,
+              doneStyle: data.doneStyle,
+              onTap: () => _toggleMaterial(material),
+            ),
           if (_materialError != null) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             Text(
               _materialError!,
-              style: TextStyle(fontSize: 12, color: Colors.red[400]),
+              style: const TextStyle(fontSize: 11, color: Color(0xFFD98A8A)),
             ),
           ],
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           Row(
             children: [
               Expanded(
                 child: TextField(
                   controller: _materialController,
-                  decoration: InputDecoration(
+                  decoration: const InputDecoration(
                     hintText: '添加材料，如：实验报告',
                     isDense: true,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               IconButton(
                 onPressed: _addMaterial,
-                icon: const Icon(Icons.add_circle_outline),
-                color: Colors.teal,
+                icon: const Icon(Icons.add_circle_outline, size: 20),
+                color: SenColors.green,
                 tooltip: '添加材料',
               ),
             ],
@@ -694,79 +576,71 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
     );
   }
 
-  Widget _buildMaterialRow(Map<String, dynamic> material) {
-    final ready = (material['is_ready'] as num? ?? 0) == 1;
-    return CheckboxListTile(
-      value: ready,
-      onChanged: (value) =>
-          _toggleMaterial(material, value ?? false),
-      contentPadding: EdgeInsets.zero,
-      dense: true,
-      controlAffinity: ListTileControlAffinity.leading,
-      activeColor: Colors.teal,
-      title: Text(
-        '${material['material_name'] ?? ''}',
-        style: TextStyle(
-          fontSize: 13,
-          decoration: ready ? TextDecoration.lineThrough : null,
-          color: ready ? Colors.grey[500] : Colors.black,
-        ),
-      ),
-    );
-  }
-
   Widget _buildStepsCard(_DetailData data) {
     final steps = data.steps;
     final doneCount = steps.where((s) => (s['is_done'] as num? ?? 0) == 1).length;
-    return _buildCard(
+    return SenCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(Icons.checklist_outlined, size: 18, color: Colors.teal),
-              const SizedBox(width: 8),
+              const Icon(Icons.checklist_outlined, size: 17, color: SenColors.green),
+              const SizedBox(width: 6),
               const Text(
                 '进度步骤',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: SenColors.textDark,
+                ),
               ),
               const Spacer(),
-              if (steps.isNotEmpty)
-                Text(
-                  '$doneCount/${steps.length}',
-                  style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-                ),
+              if (steps.isNotEmpty) Text(
+                '$doneCount/${steps.length}',
+                style: const TextStyle(fontSize: 11.5, color: SenColors.textMuted),
+              ),
             ],
           ),
           if (steps.isNotEmpty) ...[
             const SizedBox(height: 10),
-            LinearProgressIndicator(
-              value: steps.isEmpty ? 0 : doneCount / steps.length,
-              backgroundColor: Colors.grey[200],
-              color: Colors.teal,
-              minHeight: 6,
-              borderRadius: BorderRadius.circular(3),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: TweenAnimationBuilder<double>(
+                tween: Tween<double>(
+                  begin: 0,
+                  end: steps.isEmpty ? 0 : doneCount / steps.length,
+                ),
+                duration: const Duration(milliseconds: 600),
+                curve: Curves.easeOutCubic,
+                builder: (context, value, _) => LinearProgressIndicator(
+                  value: value,
+                  minHeight: 6,
+                  backgroundColor: SenColors.line,
+                  color: SenColors.green,
+                ),
+              ),
             ),
           ],
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           if (steps.isEmpty)
-            Text(
-              '还没有进度步骤，点击下方按钮让AI拆解',
-              style: TextStyle(fontSize: 13, color: Colors.grey[500]),
+            const Text(
+              '还没有进度步骤，点下方按钮让 AI 拆解',
+              style: TextStyle(fontSize: 12, color: SenColors.textMuted),
             )
           else
-            for (var i = 0; i < steps.length; i++) ...[
-              _buildStepRow(steps[i]),
-              if (i < steps.length - 1) const SizedBox(height: 4),
-            ],
-          const SizedBox(height: 12),
+            for (final step in steps)
+              _buildCheckRow(
+                title: '${step['step_title'] ?? ''}',
+                done: (step['is_done'] as num? ?? 0) == 1,
+                doneStyle: data.doneStyle,
+                onTap: () => _toggleStep(step),
+              ),
+          const SizedBox(height: 10),
           OutlinedButton.icon(
-            onPressed: _isSplitting ? null : _aiSplit,
-            style: OutlinedButton.styleFrom(
-              foregroundColor: Colors.teal,
-              minimumSize: const Size.fromHeight(44),
-            ),
-            icon: const Icon(Icons.auto_awesome, size: 18),
+            onPressed: _splitting ? null : _aiSplit,
+            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+            icon: const Icon(Icons.auto_awesome, size: 17),
             label: const Text('AI拆解进度（覆盖未完成步骤）'),
           ),
         ],
@@ -774,23 +648,98 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
     );
   }
 
-  Widget _buildStepRow(Map<String, dynamic> step) {
-    final done = (step['is_done'] as num? ?? 0) == 1;
-    return CheckboxListTile(
-      value: done,
-      onChanged: (value) => _toggleStep(step, value ?? false),
-      contentPadding: EdgeInsets.zero,
-      dense: true,
-      controlAffinity: ListTileControlAffinity.leading,
-      activeColor: Colors.teal,
-      title: Text(
-        '${step['step_title'] ?? ''}',
-        style: TextStyle(
-          fontSize: 13,
-          decoration: done ? TextDecoration.lineThrough : null,
-          color: done ? Colors.grey[500] : Colors.black,
+  Widget _buildCheckRow({
+    required String title,
+    required bool done,
+    required String doneStyle,
+    required VoidCallback onTap,
+  }) {
+    TextStyle style;
+    if (!done) {
+      style = const TextStyle(
+        fontSize: 12.5,
+        fontWeight: FontWeight.w600,
+        color: SenColors.textDark,
+      );
+    } else if (doneStyle == 'gray') {
+      style = const TextStyle(fontSize: 12.5, color: SenColors.textMuted);
+    } else if (doneStyle == 'checkmark') {
+      style = const TextStyle(fontSize: 12.5, color: SenColors.textBody);
+    } else {
+      style = const TextStyle(
+        fontSize: 12.5,
+        color: SenColors.textMuted,
+        decoration: TextDecoration.lineThrough,
+      );
+    }
+    return SenPress(
+      onTap: onTap,
+      scale: 0.99,
+      borderRadius: 10,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: Row(
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 260),
+              curve: Curves.easeOutBack,
+              width: 19,
+              height: 19,
+              decoration: BoxDecoration(
+                color: done ? SenColors.green : Colors.transparent,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: done ? SenColors.green : SenColors.greenLight,
+                  width: 1.6,
+                ),
+              ),
+              child: AnimatedScale(
+                scale: done ? 1 : 0,
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutBack,
+                child: const Icon(Icons.check, size: 13, color: Colors.white),
+              ),
+            ),
+            const SizedBox(width: 9),
+            Expanded(child: Text(title, style: style)),
+            if (done && doneStyle == 'checkmark')
+              const Icon(Icons.verified_outlined, size: 14, color: SenColors.green),
+          ],
         ),
       ),
+    );
+  }
+
+  Widget _buildActions(_DetailData data) {
+    final done = data.task['status'] == DatabaseHelper.statusDone;
+    return Row(
+      children: [
+        Expanded(
+          child: FilledButton.icon(
+            onPressed: _toggleStatus,
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(46),
+              backgroundColor: done ? SenColors.warm : SenColors.green,
+              foregroundColor: done ? SenColors.textDark : Colors.white,
+            ),
+            icon: Icon(done ? Icons.undo : Icons.check_circle_outline, size: 18),
+            label: Text(done ? '恢复为进行中' : '标记完成'),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: OutlinedButton.icon(
+            onPressed: _deleteTask,
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size.fromHeight(46),
+              foregroundColor: const Color(0xFFC97B7B),
+              side: const BorderSide(color: Color(0xFFE8B9B9)),
+            ),
+            icon: const Icon(Icons.delete_outline, size: 18),
+            label: const Text('删除事务'),
+          ),
+        ),
+      ],
     );
   }
 }
