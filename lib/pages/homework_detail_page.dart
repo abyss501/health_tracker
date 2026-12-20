@@ -4,6 +4,8 @@ import '../app_state.dart';
 import '../database_helper.dart';
 import '../services/ai_service.dart';
 import '../theme/sen_theme.dart';
+import '../theme/theme_controller.dart';
+import '../widgets/fx.dart';
 import '../widgets/sen_art.dart';
 import '../widgets/sen_widgets.dart';
 import 'add_homework_page.dart';
@@ -654,28 +656,28 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
     required String doneStyle,
     required VoidCallback onTap,
   }) {
+    final palette = ThemeController.instance.palette;
     TextStyle style;
     if (!done) {
-      style = const TextStyle(
+      style = TextStyle(
         fontSize: 12.5,
         fontWeight: FontWeight.w600,
-        color: SenColors.textDark,
+        color: palette.textDark,
       );
     } else if (doneStyle == 'gray') {
-      style = const TextStyle(fontSize: 12.5, color: SenColors.textMuted);
+      style = TextStyle(fontSize: 12.5, color: palette.textMuted);
     } else if (doneStyle == 'checkmark') {
-      style = const TextStyle(fontSize: 12.5, color: SenColors.textBody);
+      style = TextStyle(fontSize: 12.5, color: palette.textBody);
     } else {
-      style = const TextStyle(
+      style = TextStyle(
         fontSize: 12.5,
-        color: SenColors.textMuted,
+        color: palette.textMuted,
         decoration: TextDecoration.lineThrough,
+        decorationColor: palette.textMuted,
       );
     }
-    return SenPress(
+    return ParticleTap(
       onTap: onTap,
-      scale: 0.99,
-      borderRadius: 10,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 5),
         child: Row(
@@ -686,10 +688,10 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
               width: 19,
               height: 19,
               decoration: BoxDecoration(
-                color: done ? SenColors.green : Colors.transparent,
+                color: done ? palette.primary : Colors.transparent,
                 borderRadius: BorderRadius.circular(6),
                 border: Border.all(
-                  color: done ? SenColors.green : SenColors.greenLight,
+                  color: done ? palette.primary : palette.textMuted,
                   width: 1.6,
                 ),
               ),
@@ -703,7 +705,11 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
             const SizedBox(width: 9),
             Expanded(child: Text(title, style: style)),
             if (done && doneStyle == 'checkmark')
-              const Icon(Icons.verified_outlined, size: 14, color: SenColors.green),
+              Icon(
+                Icons.verified_outlined,
+                size: 14,
+                color: palette.primary,
+              ),
           ],
         ),
       ),

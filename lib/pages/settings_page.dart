@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app_state.dart';
 import '../database_helper.dart';
 import '../theme/sen_theme.dart';
+import '../theme/theme_controller.dart';
 import '../widgets/sen_widgets.dart';
 
 /// 设置页：打卡样式、视图颜色、作息与专注目标。
@@ -114,7 +115,7 @@ class _SettingsPageState extends State<SettingsPage> {
     }
     setState(() => _saving = true);
     try {
-      await DatabaseHelper.instance.saveUserPreferences(<String, dynamic>{
+      await ThemeController.instance.update(<String, dynamic>{
         'wake_time': _wakeController.text.trim(),
         'sleep_time': _sleepController.text.trim(),
         'max_tasks_per_day': maxTasks,
