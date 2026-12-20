@@ -15,7 +15,10 @@ import '../widgets/sen_widgets.dart';
 
 /// 文件管家：选择本地作业文件 → AI 分类重命名 → 归档到应用目录。
 class FilesPage extends StatefulWidget {
-  const FilesPage({super.key});
+  const FilesPage({super.key, this.embedded = false});
+
+  /// true 表示嵌入「智能体·文件」页签，不再自带 AppBar。
+  final bool embedded;
 
   @override
   State<FilesPage> createState() => _FilesPageState();
@@ -377,12 +380,13 @@ class _FilesPageState extends State<FilesPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('文件管家')),
+      backgroundColor: widget.embedded ? Colors.transparent : null,
+      appBar: widget.embedded ? null : AppBar(title: const Text('文件管家')),
       body: RefreshIndicator(
         color: SenColors.green,
         onRefresh: _loadRecords,
         child: ListView(
-          padding: const EdgeInsets.all(SenMetrics.page),
+          padding: EdgeInsets.fromLTRB(16, widget.embedded ? 4 : 16, 16, 24),
           children: [
             StaggeredEntry(index: 0, child: _buildHeader()),
             const SizedBox(height: SenMetrics.gap),

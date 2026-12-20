@@ -13,7 +13,10 @@ import 'agent_log_page.dart';
 
 /// 个人事务协同智能体：自然语言指令 → 意图解析 → 工具调用 → 本地写库 → 可撤销。
 class AgentChatPage extends StatefulWidget {
-  const AgentChatPage({super.key});
+  const AgentChatPage({super.key, this.embedded = false});
+
+  /// true 表示嵌入「智能体·文件」页签，不再自带 AppBar。
+  final bool embedded;
 
   @override
   State<AgentChatPage> createState() => _AgentChatPageState();
@@ -388,7 +391,10 @@ class _AgentChatPageState extends State<AgentChatPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      backgroundColor: widget.embedded ? Colors.transparent : null,
+      appBar: widget.embedded
+          ? null
+          : AppBar(
         title: const Text('智能体'),
         actions: [
           IconButton(
@@ -401,7 +407,7 @@ class _AgentChatPageState extends State<AgentChatPage> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(SenMetrics.page),
+        padding: EdgeInsets.fromLTRB(16, widget.embedded ? 4 : 16, 16, 24),
         children: [
           StaggeredEntry(index: 0, child: _buildInputCard()),
           if (_parsing) ...[
