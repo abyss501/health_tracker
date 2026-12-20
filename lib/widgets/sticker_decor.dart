@@ -42,6 +42,31 @@ const List<String> kElementStickers = <String>[
   'assets/images/sticker_el_36.png',
 ];
 
+/// 关键位置固定使用不同素材，保证同一屏不出现重复图案。
+const Map<String, String> kStickerOverrides = <String, String>{
+  '智能体·文件': 'assets/images/sticker_el_07.png',
+  '日程·周历': 'assets/images/sticker_el_31.png',
+  '记账': 'assets/images/sticker_el_28.png',
+  '打卡与样式': 'assets/images/sticker_el_21.png',
+  '后台管理': 'assets/images/sticker_el_14.png',
+  '粘贴通知': 'assets/images/sticker_el_19.png',
+  '倒计时': 'assets/images/sticker_el_34.png',
+  '四象限待办': 'assets/images/sticker_el_10.png',
+  '事务时间轴': 'assets/images/sticker_el_23.png',
+  '材料打卡': 'assets/images/sticker_el_25.png',
+  '四叶草': 'assets/images/sticker_el_02.png',
+  'AI 状态': 'assets/images/sticker_el_11.png',
+  '外观主题': 'assets/images/sticker_el_01.png',
+  '自定义配色': 'assets/images/sticker_el_36.png',
+  '背景图': 'assets/images/sticker_el_05.png',
+  '动效开关': 'assets/images/sticker_el_35.png',
+  '打卡样式': 'assets/images/sticker_el_03.png',
+  '视图颜色': 'assets/images/sticker_el_16.png',
+  '偏好设置': 'assets/images/sticker_el_20.png',
+  '数据与智能体': 'assets/images/sticker_el_26.png',
+  '后端服务与同步': 'assets/images/sticker_el_09.png',
+};
+
 /// 同一名称稳定地决定贴纸放左还是放右（一半左一半右）。
 bool stickerAlignRight(Object key) {
   final seed = key.toString().codeUnits.fold<int>(3, (sum, code) => sum + code);
@@ -50,7 +75,11 @@ bool stickerAlignRight(Object key) {
 
 /// 按名称稳定地挑选一个小元素（同一标题每次相同，不闪烁）。
 String elementStickerFor(Object key, {int offset = 0}) {
-  final seed = key.toString().codeUnits.fold<int>(7, (sum, code) => sum + code);
+  final fixed = kStickerOverrides[key.toString()];
+  if (fixed != null) {
+    return fixed;
+  }
+  final seed = key.toString().codeUnits.fold<int>(7, (sum, code) => sum + code * 31);
   return kElementStickers[(seed + offset) % kElementStickers.length];
 }
 

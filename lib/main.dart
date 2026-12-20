@@ -159,6 +159,7 @@ class _NavButtonState extends State<_NavButton> {
       behavior: HitTestBehavior.opaque,
       child: Stack(
         clipBehavior: Clip.none,
+        alignment: Alignment.center,
         children: [
           AnimatedScale(
             scale: _pressed ? 0.9 : 1,
