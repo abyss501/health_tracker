@@ -74,6 +74,7 @@ class _HomePageState extends State<HomePage> {
   String? _error;
   bool _loadingSample = false;
   bool _backendChecked = false;
+  bool _backendOffline = false;
 
   Timer? _focusTimer;
   int get _focusTotalSeconds => _focusMinutes * 60;
@@ -193,7 +194,11 @@ class _HomePageState extends State<HomePage> {
     }
     _backendChecked = true;
     final health = await BackendService.instance.checkHealth();
-    if (!mounted || health.online) {
+    if (!mounted) {
+      return;
+    }
+    setState(() => _backendOffline = !health.online);
+    if (health.online) {
       return;
     }
     senToast(context, BackendService.offlineMessage);
@@ -908,6 +913,17 @@ class _HomePageState extends State<HomePage> {
           color: palette.sky,
           text: '${unready.length} 个事务材料未备齐：${_label(unready.first)}',
           onTap: () => _openTask(unready.first),
+        ),
+      );
+    }
+    if (_backendOffline) {
+      items.insert(
+        0,
+        _ReminderItem(
+          icon: Icons.cloud_off_outlined,
+          color: palette.lilac,
+          text: '后端未连接，已使用本地离线模式（点此查看）',
+          onTap: () => _openPage(const AdminPage()),
         ),
       );
     }
