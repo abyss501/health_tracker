@@ -713,14 +713,29 @@ class _FilesPageState extends State<FilesPage> {
         showBowl: true,
       );
     }
-    return Column(
-      children: [
-        for (var i = 0; i < _records.length; i++)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: StaggeredEntry(index: i, child: _buildRecordItem(_records[i])),
-          ),
-      ],
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 340),
+      switchInCurve: Curves.easeOutBack,
+      switchOutCurve: Curves.easeIn,
+      transitionBuilder: (child, animation) => FadeTransition(
+        opacity: animation,
+        child: SizeTransition(
+          sizeFactor: animation,
+          alignment: Alignment.topCenter,
+          child: child,
+        ),
+      ),
+      child: Column(
+        key: ValueKey<int>(_records.length),
+        children: [
+          for (var i = 0; i < _records.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child:
+                  StaggeredEntry(index: i, child: _buildRecordItem(_records[i])),
+            ),
+        ],
+      ),
     );
   }
 
