@@ -1667,7 +1667,7 @@ class _HomePageState extends State<HomePage> {
           crossAxisCount: 3,
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          childAspectRatio: 1.18,
+          childAspectRatio: 1.02,
           mainAxisSpacing: 10,
           crossAxisSpacing: 10,
           children: [
@@ -1687,36 +1687,23 @@ class _HomePageState extends State<HomePage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            Container(
-                              width: 30,
-                              height: 30,
-                              decoration: BoxDecoration(
-                                color: entries[i].color.withValues(alpha: 0.55),
-                                borderRadius: BorderRadius.circular(9),
-                              ),
-                              child: Icon(
-                                entries[i].icon,
-                                size: 16,
-                                color: palette.textDark,
-                              ),
-                            ),
-                            Positioned(
-                              right: -9,
-                              top: -9,
-                              child: DecorSticker(
-                                asset: elementStickerFor(entries[i].label),
-                                size: 18,
-                                angle: 0.22,
-                              ),
-                            ),
-                          ],
+                        Container(
+                          width: 30,
+                          height: 30,
+                          decoration: BoxDecoration(
+                            color: entries[i].color.withValues(alpha: 0.55),
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: Icon(
+                            entries[i].icon,
+                            size: 16,
+                            color: palette.textDark,
+                          ),
                         ),
                         Text(
                           entries[i].label,
-                          maxLines: 2,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 11,
                             height: 1.3,

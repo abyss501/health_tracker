@@ -547,23 +547,7 @@ class _SectionBoxState extends State<SectionBox>
           Row(
             children: [
               if (widget.icon != null) ...[
-                Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Icon(widget.icon, size: 17, color: palette.primaryDark),
-                    if (widget.decor)
-                      Positioned(
-                        left: -9,
-                        top: -9,
-                        child: DecorSticker(
-                          asset: elementStickerFor(widget.title, offset: 11),
-                          size: 14,
-                          angle: -0.25,
-                          opacity: 0.9,
-                        ),
-                      ),
-                  ],
-                ),
+                Icon(widget.icon, size: 17, color: palette.primaryDark),
                 const SizedBox(width: 6),
               ],
               Text(
