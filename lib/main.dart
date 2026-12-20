@@ -9,6 +9,7 @@ import 'theme/app_theme.dart';
 import 'theme/theme_controller.dart';
 import 'widgets/fx_effects.dart';
 import 'widgets/screen_background.dart';
+import 'widgets/sticker_decor.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -177,10 +178,25 @@ class _NavButtonState extends State<_NavButton> {
                       color: selected ? palette.done : Colors.transparent,
                       borderRadius: BorderRadius.circular(15),
                     ),
-                    child: Icon(
-                      selected ? item.activeIcon : item.icon,
-                      size: 20,
-                      color: selected ? palette.textDark : palette.textMuted,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Icon(
+                          selected ? item.activeIcon : item.icon,
+                          size: 20,
+                          color: selected ? palette.textDark : palette.textMuted,
+                        ),
+                        if (selected)
+                          Positioned(
+                            right: -10,
+                            top: -8,
+                            child: DecorSticker(
+                              asset: elementStickerFor(item.label),
+                              size: 14,
+                              angle: 0.25,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),

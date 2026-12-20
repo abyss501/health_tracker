@@ -6,6 +6,7 @@ import '../theme/app_theme.dart';
 import '../theme/theme_controller.dart';
 import 'fx_effects.dart';
 import 'sen_art.dart';
+import 'sticker_decor.dart';
 
 /// 当前配色（跟随 ThemeController，切换主题后立即生效）。
 AppPalette get fxPalette => ThemeController.instance.palette;
@@ -489,6 +490,7 @@ class SectionBox extends StatefulWidget {
     this.collapsible = false,
     this.initiallyExpanded = true,
     this.stickerAsset,
+    this.decor = true,
   });
 
   final String title;
@@ -498,6 +500,9 @@ class SectionBox extends StatefulWidget {
   final bool collapsible;
   final bool initiallyExpanded;
   final String? stickerAsset;
+
+  /// 是否在卡片右上角放一个抠图小元素。
+  final bool decor;
 
   @override
   State<SectionBox> createState() => _SectionBoxState();
@@ -533,13 +538,32 @@ class _SectionBoxState extends State<SectionBox>
     return StickerCard(
       showSticker: false,
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
-      child: Column(
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
               if (widget.icon != null) ...[
-                Icon(widget.icon, size: 17, color: palette.primaryDark),
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Icon(widget.icon, size: 17, color: palette.primaryDark),
+                    if (widget.decor)
+                      Positioned(
+                        left: -9,
+                        top: -9,
+                        child: DecorSticker(
+                          asset: elementStickerFor(widget.title, offset: 11),
+                          size: 14,
+                          angle: -0.25,
+                          opacity: 0.9,
+                        ),
+                      ),
+                  ],
+                ),
                 const SizedBox(width: 6),
               ],
               Text(
@@ -586,6 +610,10 @@ class _SectionBoxState extends State<SectionBox>
                   )
                 : const SizedBox(width: double.infinity),
           ),
+        ],
+          ),
+          if (widget.decor && widget.stickerAsset == null)
+            CornerSticker(name: widget.title, size: 28),
         ],
       ),
     );

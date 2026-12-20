@@ -13,6 +13,7 @@ import '../widgets/fx.dart';
 import '../widgets/fx_effects.dart';
 import '../widgets/sen_art.dart';
 import '../widgets/sen_widgets.dart';
+import '../widgets/sticker_decor.dart';
 import 'admin_page.dart';
 import 'agent_hub_page.dart';
 import 'agent_page.dart';
@@ -1614,18 +1615,32 @@ class _HomePageState extends State<HomePage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Container(
-                          width: 30,
-                          height: 30,
-                          decoration: BoxDecoration(
-                            color: entries[i].color.withValues(alpha: 0.55),
-                            borderRadius: BorderRadius.circular(9),
-                          ),
-                          child: Icon(
-                            entries[i].icon,
-                            size: 16,
-                            color: palette.textDark,
-                          ),
+                        Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            Container(
+                              width: 30,
+                              height: 30,
+                              decoration: BoxDecoration(
+                                color: entries[i].color.withValues(alpha: 0.55),
+                                borderRadius: BorderRadius.circular(9),
+                              ),
+                              child: Icon(
+                                entries[i].icon,
+                                size: 16,
+                                color: palette.textDark,
+                              ),
+                            ),
+                            Positioned(
+                              right: -9,
+                              top: -9,
+                              child: DecorSticker(
+                                asset: elementStickerFor(entries[i].label),
+                                size: 18,
+                                angle: 0.22,
+                              ),
+                            ),
+                          ],
                         ),
                         Text(
                           entries[i].label,
