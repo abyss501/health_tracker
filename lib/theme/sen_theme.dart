@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'theme_controller.dart';
+
 /// 森系奶油绿治愈风配色。
 class SenColors {
   const SenColors._();
@@ -160,14 +162,15 @@ class SenTheme {
   }
 }
 
-/// 通用卡片装饰：奶白底、圆角 18、柔和阴影。
+/// 通用卡片装饰：奶白底、圆角 18、柔和阴影；颜色跟随当前主题。
 BoxDecoration senCardDecoration({Color? color, double radius = SenMetrics.radius}) {
+  final palette = ThemeController.instance.palette;
   return BoxDecoration(
-    color: color ?? SenColors.card,
+    color: color ?? palette.card,
     borderRadius: BorderRadius.circular(radius),
-    border: Border.all(color: SenColors.line),
-    boxShadow: const <BoxShadow>[
-      BoxShadow(color: SenColors.shadow, blurRadius: 18, offset: Offset(0, 6)),
+    border: Border.all(color: palette.line),
+    boxShadow: <BoxShadow>[
+      BoxShadow(color: palette.shadow, blurRadius: 18, offset: const Offset(0, 6)),
     ],
   );
 }

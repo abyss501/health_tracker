@@ -20,8 +20,8 @@ class DatabaseHelper {
 
   static const String _databaseName = 'personal_agent.db';
 
-  /// v2：新增记账/倒计时/专注/智能体日志四表与偏好字段。
-  static const int _databaseVersion = 2;
+  /// v3：新增多主题、外观开关、AI 模型等偏好列。
+  static const int _databaseVersion = 3;
 
   static const String statusInProgress = '进行中';
   static const String statusDone = '已完成';
@@ -116,6 +116,15 @@ class DatabaseHelper {
         done_style TEXT DEFAULT 'strikethrough',
         color_mode TEXT DEFAULT 'category',
         daily_focus_goal INTEGER DEFAULT 60,
+        theme_id TEXT DEFAULT 'sage',
+        custom_primary_color TEXT DEFAULT '#8FB996',
+        custom_bg_color TEXT DEFAULT '#FAF7F2',
+        background_image TEXT DEFAULT 'none',
+        sticker_enabled INTEGER DEFAULT 1,
+        particle_enabled INTEGER DEFAULT 1,
+        shake_enabled INTEGER DEFAULT 1,
+        press_3d_enabled INTEGER DEFAULT 1,
+        ai_model TEXT DEFAULT 'qwen-turbo',
         updated_at TEXT
       )
     ''');
@@ -170,36 +179,43 @@ class DatabaseHelper {
     ''');
   }
 
-  /// v1 → v2：补建四张新表并补齐偏好列，旧数据完整保留。
+  /// v1 → v3：补建新表并补齐偏好列，旧数据完整保留。
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
-    if (oldVersion < 2) {
-      await db.execute('''
-        CREATE TABLE IF NOT EXISTS user_preferences (
-          id INTEGER PRIMARY KEY,
-          wake_time TEXT DEFAULT '07:30',
-          sleep_time TEXT DEFAULT '23:30',
-          max_tasks_per_day INTEGER DEFAULT 3,
-          buffer_minutes INTEGER DEFAULT 60,
-          updated_at TEXT
-        )
-      ''');
-      await _createV2Tables(db);
-      final columns = await db.rawQuery('PRAGMA table_info(user_preferences)');
-      final names = columns.map((row) => '${row['name']}').toSet();
-      if (!names.contains('done_style')) {
-        await db.execute(
-          "ALTER TABLE user_preferences ADD COLUMN done_style TEXT DEFAULT 'strikethrough'",
-        );
-      }
-      if (!names.contains('color_mode')) {
-        await db.execute(
-          "ALTER TABLE user_preferences ADD COLUMN color_mode TEXT DEFAULT 'category'",
-        );
-      }
-      if (!names.contains('daily_focus_goal')) {
-        await db.execute(
-          'ALTER TABLE user_preferences ADD COLUMN daily_focus_goal INTEGER DEFAULT 60',
-        );
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS user_preferences (
+        id INTEGER PRIMARY KEY,
+        wake_time TEXT DEFAULT '07:30',
+        sleep_time TEXT DEFAULT '23:30',
+        max_tasks_per_day INTEGER DEFAULT 3,
+        buffer_minutes INTEGER DEFAULT 60,
+        updated_at TEXT
+      )
+    ''');
+    await _createV2Tables(db);
+    await _ensurePreferenceColumns(db);
+  }
+
+  /// 逐列检查并补齐偏好列：老库升级不会丢数据。
+  Future<void> _ensurePreferenceColumns(Database db) async {
+    final columns = await db.rawQuery('PRAGMA table_info(user_preferences)');
+    final names = columns.map((row) => '${row['name']}').toSet();
+    const additions = <String, String>{
+      'done_style': "done_style TEXT DEFAULT 'strikethrough'",
+      'color_mode': "color_mode TEXT DEFAULT 'category'",
+      'daily_focus_goal': 'daily_focus_goal INTEGER DEFAULT 60',
+      'theme_id': "theme_id TEXT DEFAULT 'sage'",
+      'custom_primary_color': "custom_primary_color TEXT DEFAULT '#8FB996'",
+      'custom_bg_color': "custom_bg_color TEXT DEFAULT '#FAF7F2'",
+      'background_image': "background_image TEXT DEFAULT 'none'",
+      'sticker_enabled': 'sticker_enabled INTEGER DEFAULT 1',
+      'particle_enabled': 'particle_enabled INTEGER DEFAULT 1',
+      'shake_enabled': 'shake_enabled INTEGER DEFAULT 1',
+      'press_3d_enabled': 'press_3d_enabled INTEGER DEFAULT 1',
+      'ai_model': "ai_model TEXT DEFAULT 'qwen-turbo'",
+    };
+    for (final entry in additions.entries) {
+      if (!names.contains(entry.key)) {
+        await db.execute('ALTER TABLE user_preferences ADD COLUMN ${entry.value}');
       }
     }
   }
@@ -456,6 +472,15 @@ class DatabaseHelper {
       row['done_style'] = row['done_style'] ?? defaultDoneStyle;
       row['color_mode'] = row['color_mode'] ?? defaultColorMode;
       row['daily_focus_goal'] = row['daily_focus_goal'] ?? defaultDailyFocusGoal;
+      row['theme_id'] = row['theme_id'] ?? 'sage';
+      row['custom_primary_color'] = row['custom_primary_color'] ?? '#8FB996';
+      row['custom_bg_color'] = row['custom_bg_color'] ?? '#FAF7F2';
+      row['background_image'] = row['background_image'] ?? 'none';
+      row['sticker_enabled'] = row['sticker_enabled'] ?? 1;
+      row['particle_enabled'] = row['particle_enabled'] ?? 1;
+      row['shake_enabled'] = row['shake_enabled'] ?? 1;
+      row['press_3d_enabled'] = row['press_3d_enabled'] ?? 1;
+      row['ai_model'] = row['ai_model'] ?? 'qwen-turbo';
       return row;
     }
     final defaults = <String, dynamic>{
@@ -467,6 +492,15 @@ class DatabaseHelper {
       'done_style': defaultDoneStyle,
       'color_mode': defaultColorMode,
       'daily_focus_goal': defaultDailyFocusGoal,
+      'theme_id': 'sage',
+      'custom_primary_color': '#8FB996',
+      'custom_bg_color': '#FAF7F2',
+      'background_image': 'none',
+      'sticker_enabled': 1,
+      'particle_enabled': 1,
+      'shake_enabled': 1,
+      'press_3d_enabled': 1,
+      'ai_model': 'qwen-turbo',
       'updated_at': DateTime.now().toIso8601String(),
     };
     await db.insert('user_preferences', defaults);
@@ -498,6 +532,19 @@ class DatabaseHelper {
           (row['daily_focus_goal'] as num?)?.toInt() ??
               (current['daily_focus_goal'] as num?)?.toInt() ??
               defaultDailyFocusGoal,
+      'theme_id': '${row['theme_id'] ?? current['theme_id'] ?? 'sage'}',
+      'custom_primary_color':
+          '${row['custom_primary_color'] ?? current['custom_primary_color'] ?? '#8FB996'}',
+      'custom_bg_color':
+          '${row['custom_bg_color'] ?? current['custom_bg_color'] ?? '#FAF7F2'}',
+      'background_image':
+          '${row['background_image'] ?? current['background_image'] ?? 'none'}',
+      'sticker_enabled': _asIntFlag(row['sticker_enabled'], current['sticker_enabled']),
+      'particle_enabled': _asIntFlag(row['particle_enabled'], current['particle_enabled']),
+      'shake_enabled': _asIntFlag(row['shake_enabled'], current['shake_enabled']),
+      'press_3d_enabled':
+          _asIntFlag(row['press_3d_enabled'], current['press_3d_enabled']),
+      'ai_model': '${row['ai_model'] ?? current['ai_model'] ?? 'qwen-turbo'}',
       'updated_at': DateTime.now().toIso8601String(),
     };
     final count = await db.update(
@@ -539,6 +586,59 @@ class DatabaseHelper {
   Future<int> deleteUndoRecord(int id) async {
     final db = await database;
     return db.delete('undo_records', where: 'id = ?', whereArgs: <Object?>[id]);
+  }
+
+  /// 开关字段：传入 null 时沿用当前值，1/0 归一化。
+  int _asIntFlag(Object? next, Object? current) {
+    final value = next is num ? next.toInt() : (next is bool ? (next ? 1 : 0) : null);
+    if (value != null) {
+      return value == 0 ? 0 : 1;
+    }
+    final fallback = current is num ? current.toInt() : 1;
+    return fallback == 0 ? 0 : 1;
+  }
+
+  /// 后台管理用：清空业务数据（保留偏好与主题设置）。
+  Future<void> clearAllData() async {
+    final db = await database;
+    await db.transaction((txn) async {
+      for (final table in <String>[
+        'task_steps',
+        'task_materials',
+        'homework_tasks',
+        'file_records',
+        'ledger_records',
+        'countdown_events',
+        'focus_records',
+        'agent_logs',
+        'undo_records',
+      ]) {
+        await txn.delete(table);
+      }
+    });
+  }
+
+  /// 后台管理用：各表行数统计。
+  Future<Map<String, int>> tableCounts() async {
+    final db = await database;
+    const tables = <String>[
+      'homework_tasks',
+      'task_steps',
+      'task_materials',
+      'file_records',
+      'ledger_records',
+      'countdown_events',
+      'focus_records',
+      'agent_logs',
+      'undo_records',
+    ];
+    final result = <String, int>{};
+    for (final table in tables) {
+      final rows = await db.rawQuery('SELECT COUNT(*) AS c FROM $table');
+      final value = rows.isEmpty ? null : rows.first['c'];
+      result[table] = (value as num?)?.toInt() ?? 0;
+    }
+    return result;
   }
 
   // ---------------- 日期工具 ----------------
