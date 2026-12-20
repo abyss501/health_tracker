@@ -11,6 +11,7 @@ import '../app_state.dart';
 import '../database_helper.dart';
 import '../services/ai_service.dart';
 import '../services/backend_service.dart';
+import '../widgets/fx_effects.dart';
 import '../theme/sen_theme.dart';
 import '../widgets/sen_art.dart';
 import '../widgets/sen_widgets.dart';
@@ -396,11 +397,17 @@ class _FilesPageState extends State<FilesPage> {
             const SizedBox(height: SenMetrics.gap),
             StaggeredEntry(
               index: 1,
-              child: FilledButton.icon(
-                onPressed: _busy ? null : _scanFiles,
-                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                icon: _scanning
-                    ? const SizedBox(
+              child: Tactile3DStickerButton(
+                onTap: _busy ? null : _scanFiles,
+                enabled: !_busy,
+                expand: true,
+                radius: 14,
+                depth: 5,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (_scanning)
+                      const SizedBox(
                         width: 16,
                         height: 16,
                         child: CircularProgressIndicator(
@@ -408,8 +415,18 @@ class _FilesPageState extends State<FilesPage> {
                           color: Colors.white,
                         ),
                       )
-                    : const Icon(Icons.document_scanner_outlined, size: 19),
-                label: Text(_scanning ? '正在读取文件…' : '选择本地文件(PDF/DOCX/PPTX/TXT)'),
+                    else
+                      const Icon(Icons.document_scanner_outlined, size: 19),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        _scanning ? '正在读取文件…' : '选择本地文件(PDF/DOCX/PPTX/TXT)',
+                        style: const TextStyle(fontSize: 13),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
             if (_scanError != null) ...[
@@ -643,11 +660,17 @@ class _FilesPageState extends State<FilesPage> {
                 ),
               ),
             ),
-          FilledButton.icon(
-            onPressed: _busy ? null : _archive,
-            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-            icon: _archiving
-                ? const SizedBox(
+          Tactile3DStickerButton(
+            onTap: _busy ? null : _archive,
+            enabled: !_busy,
+            expand: true,
+            radius: 13,
+            depth: 4,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (_archiving)
+                  const SizedBox(
                     width: 16,
                     height: 16,
                     child: CircularProgressIndicator(
@@ -655,8 +678,13 @@ class _FilesPageState extends State<FilesPage> {
                       color: Colors.white,
                     ),
                   )
-                : const Icon(Icons.save_alt, size: 18),
-            label: Text(_archiving ? '正在归档…' : '确认归档'),
+                else
+                  const Icon(Icons.save_alt, size: 18),
+                const SizedBox(width: 8),
+                Text(_archiving ? '正在归档…' : '确认归档',
+                    style: const TextStyle(fontSize: 13)),
+              ],
+            ),
           ),
         ],
       ),

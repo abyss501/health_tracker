@@ -9,6 +9,7 @@ import '../services/ai_service.dart';
 import '../services/backend_service.dart';
 import '../theme/sen_theme.dart';
 import '../widgets/sen_art.dart';
+import '../widgets/fx_effects.dart';
 import '../widgets/sen_widgets.dart';
 import 'agent_log_page.dart';
 
@@ -114,6 +115,15 @@ class _AgentChatPageState extends State<AgentChatPage> {
 
   bool get _hasAmbiguous => _items.any((item) => item.data['ambiguous'] == true);
 
+  /// 解析/执行阶段的小花庆祝：不阻塞、离线也安全。
+  void _celebrate() {
+    if (!mounted) {
+      return;
+    }
+    final size = MediaQuery.sizeOf(context);
+    showFlowerBurst(context, Offset(size.width / 2, size.height * 0.42));
+  }
+
   Future<void> _parse() async {
     final text = _instructionController.text.trim();
     if (text.isEmpty) {
@@ -154,6 +164,7 @@ class _AgentChatPageState extends State<AgentChatPage> {
             .map((item) => '$item')
             .toList();
         _revealed.add('decompose');
+        _celebrate();
         _revealed.add('judge');
       });
     } catch (e) {
@@ -194,6 +205,7 @@ class _AgentChatPageState extends State<AgentChatPage> {
       _executeError = null;
       _resultSummary = null;
       _revealed.add('tools');
+      _celebrate();
     });
     final createdTaskIds = <int>[];
     final createdLedgerIds = <int>[];
@@ -281,6 +293,7 @@ class _AgentChatPageState extends State<AgentChatPage> {
       setState(() {
         _executing = false;
         _revealed.add('result');
+        _celebrate();
         _resultSummary = summary;
         _canUndo = true;
       });

@@ -6,6 +6,7 @@ import '../services/ai_service.dart';
 import '../theme/sen_theme.dart';
 import '../theme/theme_controller.dart';
 import '../widgets/fx.dart';
+import '../widgets/fx_effects.dart';
 import '../widgets/sen_art.dart';
 import '../widgets/sen_widgets.dart';
 import 'add_homework_page.dart';
@@ -484,11 +485,25 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
           const SizedBox(height: 10),
           Row(
             children: [
-              FilledButton.icon(
-                onPressed: _splitting ? null : _aiSplit,
-                style: FilledButton.styleFrom(minimumSize: const Size(0, 38)),
-                icon: const Icon(Icons.auto_awesome, size: 16),
-                label: const Text('帮我拆解'),
+              BreathingPulse(
+                active: _splitting,
+                maxScale: 1.04,
+                child: Tactile3DStickerButton(
+                  onTap: _splitting ? null : _aiSplit,
+                  enabled: !_splitting,
+                  radius: 11,
+                  depth: 3,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.auto_awesome, size: 15),
+                      SizedBox(width: 5),
+                      Text('帮我拆解', style: TextStyle(fontSize: 12.5)),
+                    ],
+                  ),
+                ),
               ),
               const SizedBox(width: 8),
               TextButton(
@@ -639,11 +654,28 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
                 onTap: () => _toggleStep(step),
               ),
           const SizedBox(height: 10),
-          OutlinedButton.icon(
-            onPressed: _splitting ? null : _aiSplit,
-            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
-            icon: const Icon(Icons.auto_awesome, size: 17),
-            label: const Text('AI拆解进度（覆盖未完成步骤）'),
+          Tactile3DStickerButton(
+            onTap: _splitting ? null : _aiSplit,
+            enabled: !_splitting,
+            expand: true,
+            color: SenColors.done,
+            foregroundColor: SenColors.textDark,
+            radius: 13,
+            depth: 4,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  _splitting ? Icons.hourglass_top : Icons.auto_awesome,
+                  size: 16,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  _splitting ? '智能体正在拆解…' : 'AI拆解进度（覆盖未完成步骤）',
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+              ],
+            ),
           ),
         ],
       ),

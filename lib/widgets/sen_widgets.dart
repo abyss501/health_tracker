@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/sen_theme.dart';
+import 'fx_effects.dart';
 import 'sen_art.dart';
 
 /// 带按压缩放（0.96 松开回弹）的包裹层。
@@ -29,22 +30,34 @@ class SenPress extends StatefulWidget {
 
 class _SenPressState extends State<SenPress> {
   bool _pressed = false;
+  final GlobalKey<BurstLayerState> _layerKey = GlobalKey<BurstLayerState>();
 
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onTap != null || widget.onLongPress != null;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
+      onTapDown: enabled
+          ? (details) {
+              setState(() => _pressed = true);
+              _layerKey.currentState?.burst(details.localPosition);
+            }
+          : null,
       onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
       onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
       onTap: widget.onTap,
       onLongPress: widget.onLongPress,
-      child: AnimatedScale(
-        scale: _pressed ? widget.scale : 1,
-        duration: const Duration(milliseconds: 140),
-        curve: Curves.easeOutBack,
-        child: widget.child,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          AnimatedScale(
+            scale: _pressed ? widget.scale : 1,
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOutBack,
+            child: widget.child,
+          ),
+          Positioned.fill(child: BurstLayer(key: _layerKey)),
+        ],
       ),
     );
   }
@@ -274,13 +287,19 @@ class _SenPulseLoadingState extends State<SenPulseLoading>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  widget.text,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: SenColors.textDark,
-                  ),
+                Row(
+                  children: [
+                    Text(
+                      widget.text,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: SenColors.textDark,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    _BouncingDots(controller: _controller),
+                  ],
                 ),
                 const SizedBox(height: 10),
                 ClipRRect(
@@ -661,6 +680,47 @@ class SenSegmented extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+
+/// 循环跳动的三个小圆点（AI 思考中…）。
+class _BouncingDots extends StatelessWidget {
+  const _BouncingDots({required this.controller});
+
+  final AnimationController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (context, _) {
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: List<Widget>.generate(3, (index) {
+            final phase = (controller.value + index * 0.22) % 1.0;
+            final lift = (math.sin(phase * math.pi * 2) + 1) / 2;
+            return Padding(
+              padding: const EdgeInsets.only(left: 3),
+              child: Transform.translate(
+                offset: Offset(0, -4 * lift),
+                child: Opacity(
+                  opacity: 0.35 + 0.65 * lift,
+                  child: Container(
+                    width: 5,
+                    height: 5,
+                    decoration: const BoxDecoration(
+                      color: SenColors.green,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }),
+        );
+      },
     );
   }
 }

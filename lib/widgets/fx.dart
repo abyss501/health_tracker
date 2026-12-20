@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_theme.dart';
 import '../theme/theme_controller.dart';
+import 'fx_effects.dart';
 import 'sen_art.dart';
 
 /// 当前配色（跟随 ThemeController，切换主题后立即生效）。
@@ -197,24 +198,13 @@ class ParticleTap extends StatefulWidget {
 }
 
 class _ParticleTapState extends State<ParticleTap> {
-  final GlobalKey<ParticleLayerState> _layerKey = GlobalKey<ParticleLayerState>();
-
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: widget.enabled
-          ? (details) => _layerKey.currentState?.burst(details.localPosition)
-          : null,
-      onTap: widget.enabled ? widget.onTap : null,
-      onLongPress: widget.enabled ? widget.onLongPress : null,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          widget.child,
-          Positioned.fill(child: ParticleLayer(key: _layerKey)),
-        ],
-      ),
+    return FxTapBurst(
+      enabled: widget.enabled,
+      onTap: widget.onTap,
+      onLongPress: widget.onLongPress,
+      child: widget.child,
     );
   }
 }
@@ -246,128 +236,18 @@ class Bouncy3DButton extends StatefulWidget {
   State<Bouncy3DButton> createState() => _Bouncy3DButtonState();
 }
 
-class _Bouncy3DButtonState extends State<Bouncy3DButton>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _shake = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 320),
-  );
-  final GlobalKey<ParticleLayerState> _layerKey = GlobalKey<ParticleLayerState>();
-  bool _pressed = false;
-
-  bool get _active => widget.enabled && widget.onTap != null;
-
-  @override
-  void dispose() {
-    _shake.dispose();
-    super.dispose();
-  }
-
-  void _handleTap() {
-    if (!_active) {
-      return;
-    }
-    if (ThemeController.instance.shakeEnabled) {
-      _shake.forward(from: 0);
-    }
-    widget.onTap!();
-  }
-
+class _Bouncy3DButtonState extends State<Bouncy3DButton> {
   @override
   Widget build(BuildContext context) {
-    final palette = fxPalette;
-    final baseColor = widget.color ?? palette.primary;
-    final press3d = ThemeController.instance.press3dEnabled;
-    final depth = press3d ? 3.0 : 0.0;
-    final surface = _pressed
-        ? Color.lerp(baseColor, Colors.black, 0.1) ?? baseColor
-        : baseColor;
-    final disabledColor = Color.lerp(baseColor, palette.textMuted, 0.45) ?? baseColor;
-
-    Widget content = Container(
-      width: widget.expand ? double.infinity : null,
+    return Tactile3DStickerButton(
+      onTap: widget.onTap,
+      color: widget.color,
+      radius: widget.radius,
       padding: widget.padding,
-      decoration: BoxDecoration(
-        color: _active ? surface : disabledColor,
-        borderRadius: BorderRadius.circular(widget.radius),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.35)),
-      ),
-      alignment: Alignment.center,
-      child: DefaultTextStyle(
-        style: const TextStyle(
-          fontSize: 14,
-          fontWeight: FontWeight.w700,
-          color: Colors.white,
-        ),
-        child: IconTheme(
-          data: const IconThemeData(color: Colors.white, size: 18),
-          child: widget.child,
-        ),
-      ),
-    );
-
-    if (press3d) {
-      content = Stack(
-        children: [
-          Positioned(
-            left: 0,
-            right: 0,
-            top: _pressed ? 2 : 4,
-            bottom: 0,
-            child: Container(
-              decoration: BoxDecoration(
-                color: palette.shadow3d,
-                borderRadius: BorderRadius.circular(widget.radius),
-              ),
-            ),
-          ),
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 130),
-            curve: Curves.easeOut,
-            transform: Matrix4.translationValues(0, _pressed ? depth : 0, 0),
-            child: content,
-          ),
-        ],
-      );
-    }
-
-    content = AnimatedBuilder(
-      animation: _shake,
-      builder: (context, child) {
-        final t = _shake.value;
-        final offset = t == 0
-            ? 0.0
-            : math.sin(t * math.pi * 6) * 5 * (1 - t);
-        return Transform.translate(offset: Offset(offset, 0), child: child);
-      },
-      child: content,
-    );
-
-    content = GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: _active
-          ? (details) {
-              setState(() => _pressed = true);
-              if (widget.particles) {
-                _layerKey.currentState?.burst(details.localPosition);
-              }
-            }
-          : null,
-      onTapUp: _active ? (_) => setState(() => _pressed = false) : null,
-      onTapCancel: _active ? () => setState(() => _pressed = false) : null,
-      onTap: _active ? _handleTap : null,
-      child: content,
-    );
-
-    if (!widget.particles) {
-      return content;
-    }
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        content,
-        Positioned.fill(child: ParticleLayer(key: _layerKey)),
-      ],
+      expand: widget.expand,
+      enabled: widget.enabled,
+      particles: widget.particles,
+      child: widget.child,
     );
   }
 }
@@ -568,6 +448,13 @@ class AppBackground extends StatelessWidget {
               child: FxPaintedSticker(size: 58, kind: 1, opacity: 0.35),
             ),
           ),
+        Positioned.fill(
+          child: IgnorePointer(
+            child: FloatingNatureBackground(
+              count: controller.stickerEnabled ? 7 : 4,
+            ),
+          ),
+        ),
         Positioned.fill(child: child),
       ],
     );

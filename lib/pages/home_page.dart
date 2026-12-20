@@ -10,6 +10,7 @@ import '../theme/app_theme.dart';
 import '../theme/sen_theme.dart';
 import '../theme/theme_controller.dart';
 import '../widgets/fx.dart';
+import '../widgets/fx_effects.dart';
 import '../widgets/sen_art.dart';
 import '../widgets/sen_widgets.dart';
 import 'admin_page.dart';
@@ -780,7 +781,11 @@ class _HomePageState extends State<HomePage> {
                     else
                       const SenCat(size: 46, showBowl: false),
                     const SizedBox(height: 4),
-                    SenProgressRing(
+                    BreathingPulse(
+                      active: _focusRunning,
+                      minScale: 1,
+                      maxScale: 1.06,
+                      child: SenProgressRing(
                       value: progress,
                       size: 62,
                       stroke: 7,
@@ -796,6 +801,7 @@ class _HomePageState extends State<HomePage> {
                           color: palette.textDark,
                         ),
                       ),
+                    ),
                     ),
                   ],
                 ),
@@ -990,13 +996,16 @@ class _HomePageState extends State<HomePage> {
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        Text(
-                          days == null ? '—' : '${days.abs()}',
-                          style: TextStyle(
-                            fontSize: 19,
-                            height: 1,
-                            fontWeight: FontWeight.w800,
-                            color: palette.textDark,
+                        PopSwitcher(
+                          value: days ?? '—',
+                          child: Text(
+                            days == null ? '—' : '${days.abs()}',
+                            style: TextStyle(
+                              fontSize: 19,
+                              height: 1,
+                              fontWeight: FontWeight.w800,
+                              color: palette.textDark,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 3),
@@ -1206,8 +1215,9 @@ class _HomePageState extends State<HomePage> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                GestureDetector(
+                FxTapBurst(
                   onTap: () => _toggleTask(task),
+                  color: palette.primary,
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 240),
                     curve: Curves.easeOutBack,
@@ -1591,23 +1601,15 @@ class _HomePageState extends State<HomePage> {
             for (var i = 0; i < entries.length; i++)
               StaggeredEntry(
                 index: i,
-                child: GestureDetector(
+                child: Tactile3DStickerButton(
                   onTap: entries[i].onTap,
-                  behavior: HitTestBehavior.opaque,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: palette.card,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: palette.line),
-                      boxShadow: <BoxShadow>[
-                        BoxShadow(
-                          color: palette.shadow,
-                          blurRadius: 12,
-                          offset: const Offset(0, 5),
-                        ),
-                      ],
-                    ),
-                    padding: const EdgeInsets.all(10),
+                  color: palette.card,
+                  foregroundColor: palette.textDark,
+                  radius: 16,
+                  depth: 4,
+                  padding: const EdgeInsets.all(10),
+                  child: SizedBox(
+                    width: double.infinity,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,

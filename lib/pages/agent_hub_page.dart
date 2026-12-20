@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/theme_controller.dart';
+import '../widgets/fx_effects.dart';
 import '../widgets/sen_widgets.dart';
 import 'admin_page.dart';
 import 'agent_chat_page.dart';
@@ -115,9 +116,9 @@ class _AgentHubPageState extends State<AgentHubPage> {
   }) {
     final palette = ThemeController.instance.palette;
     final selected = _tab == index;
-    return GestureDetector(
+    return FxTapBurst(
       onTap: () => setState(() => _tab = index),
-      behavior: HitTestBehavior.opaque,
+      color: palette.primary,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 240),
         curve: Curves.easeOutCubic,

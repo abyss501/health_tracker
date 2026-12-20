@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app_state.dart';
 import '../database_helper.dart';
 import '../theme/sen_theme.dart';
+import '../widgets/fx_effects.dart';
 import '../widgets/sen_widgets.dart';
 import 'homework_detail_page.dart';
 import 'settings_page.dart';
@@ -815,10 +816,22 @@ class _AgentPageState extends State<AgentPage> {
             ),
           ),
           const SizedBox(height: 6),
-          TextButton.icon(
-            onPressed: data.undoAvailable && !_busy ? _undoLast : null,
-            icon: const Icon(Icons.undo, size: 16),
-            label: const Text('撤销上次调整'),
+          Tactile3DStickerButton(
+            onTap: data.undoAvailable && !_busy ? _undoLast : null,
+            enabled: data.undoAvailable && !_busy,
+            color: SenColors.warm,
+            foregroundColor: SenColors.textDark,
+            radius: 12,
+            depth: 3,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.undo, size: 15),
+                SizedBox(width: 5),
+                Text('撤销上次调整', style: TextStyle(fontSize: 12.5)),
+              ],
+            ),
           ),
         ],
       ),
@@ -862,10 +875,20 @@ class _AgentPageState extends State<AgentPage> {
             style: const TextStyle(fontSize: 11.5, height: 1.5, color: SenColors.textBody),
           ),
           const SizedBox(height: 8),
-          FilledButton.tonalIcon(
-            onPressed: _busy ? null : () => _applyAdjustment(conflict),
-            icon: const Icon(Icons.schedule_send, size: 16),
-            label: const Text('应用调整'),
+          Tactile3DStickerButton(
+            onTap: _busy ? null : () => _applyAdjustment(conflict),
+            enabled: !_busy,
+            radius: 12,
+            depth: 4,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.schedule_send, size: 15),
+                SizedBox(width: 6),
+                Text('应用调整', style: TextStyle(fontSize: 12.5)),
+              ],
+            ),
           ),
         ],
       ),
@@ -999,10 +1022,22 @@ class _AgentPageState extends State<AgentPage> {
           ),
           Align(
             alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: _busy ? null : () => _postponeOneDay(scheduleTask),
-              icon: const Icon(Icons.update, size: 15),
-              label: const Text('延期1天', style: TextStyle(fontSize: 12)),
+            child: Tactile3DStickerButton(
+              onTap: _busy ? null : () => _postponeOneDay(scheduleTask),
+              enabled: !_busy,
+              color: SenColors.sky,
+              foregroundColor: SenColors.textDark,
+              radius: 11,
+              depth: 3,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.update, size: 14),
+                  SizedBox(width: 4),
+                  Text('延期1天', style: TextStyle(fontSize: 12)),
+                ],
+              ),
             ),
           ),
         ],

@@ -8,6 +8,7 @@ import 'services/backend_service.dart';
 import 'theme/app_theme.dart';
 import 'theme/theme_controller.dart';
 import 'widgets/fx.dart';
+import 'widgets/fx_effects.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -31,6 +32,8 @@ class PersonalAgentApp extends StatelessWidget {
           title: '个人事务与作业管家',
           debugShowCheckedModeBanner: false,
           theme: AppThemeBuilder.build(palette),
+          themeAnimationDuration: const Duration(milliseconds: 600),
+          themeAnimationCurve: Curves.easeInOut,
           home: const MainPage(),
         );
       },
@@ -111,7 +114,7 @@ class _NavItem {
 }
 
 /// 底部导航按钮：选中弹性放大 + 主题色药丸底。
-class _NavButton extends StatelessWidget {
+class _NavButton extends StatefulWidget {
   const _NavButton({
     required this.item,
     required this.selected,
@@ -125,43 +128,71 @@ class _NavButton extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_NavButton> createState() => _NavButtonState();
+}
+
+class _NavButtonState extends State<_NavButton> {
+  bool _pressed = false;
+  final GlobalKey<BurstLayerState> _layerKey = GlobalKey<BurstLayerState>();
+
+  @override
   Widget build(BuildContext context) {
+    final item = widget.item;
+    final palette = widget.palette;
+    final selected = widget.selected;
     return GestureDetector(
-      onTap: onTap,
+      onTapDown: (details) {
+        setState(() => _pressed = true);
+        _layerKey.currentState?.burst(details.localPosition, color: palette.primary);
+      },
+      onTapUp: (_) => setState(() => _pressed = false),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTap: widget.onTap,
       behavior: HitTestBehavior.opaque,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+      child: Stack(
+        clipBehavior: Clip.none,
         children: [
           AnimatedScale(
-            scale: selected ? 1.14 : 1,
-            duration: const Duration(milliseconds: 320),
-            curve: Curves.elasticOut,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 280),
-              curve: Curves.easeOutCubic,
-              width: 54,
-              height: 30,
-              decoration: BoxDecoration(
-                color: selected ? palette.done : Colors.transparent,
-                borderRadius: BorderRadius.circular(15),
-              ),
-              child: Icon(
-                selected ? item.activeIcon : item.icon,
-                size: 20,
-                color: selected ? palette.textDark : palette.textMuted,
-              ),
+            scale: _pressed ? 0.9 : 1,
+            duration: const Duration(milliseconds: 150),
+            curve: Curves.easeOutBack,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AnimatedScale(
+                  scale: selected ? 1.14 : 1,
+                  duration: const Duration(milliseconds: 380),
+                  curve: Curves.elasticOut,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 320),
+                    curve: Curves.easeOutCubic,
+                    width: selected ? 58 : 46,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: selected ? palette.done : Colors.transparent,
+                      borderRadius: BorderRadius.circular(15),
+                    ),
+                    child: Icon(
+                      selected ? item.activeIcon : item.icon,
+                      size: 20,
+                      color: selected ? palette.textDark : palette.textMuted,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                AnimatedDefaultTextStyle(
+                  duration: const Duration(milliseconds: 240),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: selected ? palette.textDark : palette.textMuted,
+                  ),
+                  child: Text(item.label),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 2),
-          AnimatedDefaultTextStyle(
-            duration: const Duration(milliseconds: 240),
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-              color: selected ? palette.textDark : palette.textMuted,
-            ),
-            child: Text(item.label),
-          ),
+          Positioned.fill(child: BurstLayer(key: _layerKey)),
         ],
       ),
     );
