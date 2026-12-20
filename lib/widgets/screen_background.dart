@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/theme_controller.dart';
@@ -24,7 +26,7 @@ class ScreenBackground extends StatelessWidget {
     super.key,
     required this.asset,
     required this.child,
-    this.overlayOpacity = 0.32,
+    this.overlayOpacity = 0.4,
   });
 
   final String asset;
@@ -39,7 +41,9 @@ class ScreenBackground extends StatelessWidget {
     return Stack(
       children: [
         Positioned.fill(
-          child: Image.asset(
+          child: ImageFiltered(
+            imageFilter: ui.ImageFilter.blur(sigmaX: 1.2, sigmaY: 1.2),
+            child: Image.asset(
             asset,
             fit: BoxFit.cover,
             errorBuilder: (context, error, stackTrace) => DecoratedBox(
@@ -55,6 +59,7 @@ class ScreenBackground extends StatelessWidget {
                 ),
               ),
             ),
+          ),
           ),
         ),
         Positioned.fill(
@@ -91,7 +96,7 @@ class NatureScaffold extends StatelessWidget {
     this.floatingActionButton,
     this.bottomNavigationBar,
     this.resizeToAvoidBottomInset,
-    this.overlayOpacity = 0.32,
+    this.overlayOpacity = 0.4,
   });
 
   final String asset;

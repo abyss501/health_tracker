@@ -91,7 +91,7 @@ class _MainPageState extends State<MainPage> {
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          padding: const EdgeInsets.fromLTRB(8, 10, 8, 12),
           child: Row(
             children: [
               for (var i = 0; i < _items.length; i++)
@@ -180,6 +180,7 @@ class _NavButtonState extends State<_NavButton> {
                     ),
                     child: Stack(
                       clipBehavior: Clip.none,
+                      alignment: Alignment.center,
                       children: [
                         Icon(
                           selected ? item.activeIcon : item.icon,

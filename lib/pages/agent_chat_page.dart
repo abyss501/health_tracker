@@ -8,9 +8,9 @@ import '../database_helper.dart';
 import '../services/ai_service.dart';
 import '../services/backend_service.dart';
 import '../theme/sen_theme.dart';
-import '../widgets/sen_art.dart';
 import '../widgets/fx_effects.dart';
 import '../widgets/sen_widgets.dart';
+import '../widgets/sticker_decor.dart';
 import 'agent_log_page.dart';
 
 /// 个人事务协同智能体：自然语言指令 → 意图解析 → 工具调用 → 本地写库 → 可撤销。
@@ -528,7 +528,7 @@ class _AgentChatPageState extends State<AgentChatPage> {
         children: [
           Row(
             children: [
-              const SenCat(size: 46, showBowl: false),
+              const CatSticker(size: 46),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(

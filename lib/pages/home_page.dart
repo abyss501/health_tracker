@@ -76,9 +76,10 @@ class _HomePageState extends State<HomePage> {
   bool _backendChecked = false;
 
   Timer? _focusTimer;
-  static const int _focusTotalSeconds = 25 * 60;
-  int _focusRemaining = _focusTotalSeconds;
+  int get _focusTotalSeconds => _focusMinutes * 60;
+  int _focusRemaining = 25 * 60;
   bool _focusRunning = false;
+  int _focusMinutes = 25;
 
   final Map<String, bool> _quadrantExpanded = <String, bool>{};
 
@@ -227,6 +228,71 @@ class _HomePageState extends State<HomePage> {
   void _pauseFocus() {
     _focusTimer?.cancel();
     setState(() => _focusRunning = false);
+  }
+
+  Future<void> _pickFocusMinutes() async {
+    final controller = TextEditingController(text: '$_focusMinutes');
+    final picked = await showDialog<int>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: ThemeController.instance.palette.card,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text('设置专注时长'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final minutes in <int>[15, 25, 45, 60, 90])
+                  ChoiceChip(
+                    label: Text('$minutes 分钟'),
+                    selected: _focusMinutes == minutes,
+                    onSelected: (_) => Navigator.of(dialogContext).pop(minutes),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: '自定义分钟数（1~180）',
+                prefixIcon: Icon(Icons.timer_outlined, size: 18),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final value = int.tryParse(controller.text.trim());
+              if (value == null || value < 1 || value > 180) {
+                Navigator.of(dialogContext).pop();
+                return;
+              }
+              Navigator.of(dialogContext).pop(value);
+            },
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || picked == null || picked == _focusMinutes) {
+      return;
+    }
+    _focusTimer?.cancel();
+    setState(() {
+      _focusMinutes = picked;
+      _focusRunning = false;
+      _focusRemaining = _focusTotalSeconds;
+    });
+    senToast(context, '专注时长已设为 $_focusMinutes 分钟');
   }
 
   Future<void> _finishFocus(int minutes) async {
@@ -641,41 +707,32 @@ class _HomePageState extends State<HomePage> {
         data.focusGoal == 0 ? 0.0 : (data.focusMinutes / data.focusGoal).clamp(0.0, 1.0);
     final minutes = _focusRemaining ~/ 60;
     final seconds = _focusRemaining % 60;
-    final asset = controller.backgroundAsset;
-
     return ClipRRect(
       borderRadius: BorderRadius.circular(20),
       child: Stack(
         children: [
           Positioned.fill(
-            child: asset.isEmpty
-                ? DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: <Color>[palette.gradientStart, palette.gradientEnd],
-                      ),
-                    ),
-                  )
-                : Image.asset(
-                    asset,
-                    fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) => DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: <Color>[
-                            palette.gradientStart,
-                            palette.gradientEnd,
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: <Color>[palette.gradientStart, palette.gradientEnd],
+                ),
+              ),
+            ),
           ),
           Positioned.fill(
-            child: Container(
-              color: palette.card.withValues(alpha: asset.isEmpty ? 0.6 : 0.82),
+            child: Container(color: palette.card.withValues(alpha: 0.72)),
+          ),
+          Positioned(
+            right: -8,
+            bottom: -6,
+            child: DecorSticker(
+              asset: elementStickerFor('四叶草'),
+              size: 54,
+              angle: -0.2,
+              opacity: 0.5,
             ),
           ),
           Padding(
@@ -713,7 +770,7 @@ class _HomePageState extends State<HomePage> {
                       const SizedBox(height: 6),
                       Text(
                         data.focusMinutes == 0
-                            ? '今天还没有专注记录，先来 25 分钟吧'
+                            ? '今天还没有专注记录，先来 $_focusMinutes 分钟吧'
                             : '今天已专注 ${data.focusMinutes} 分钟 / 目标 ${data.focusGoal} 分钟',
                         style: TextStyle(
                           fontSize: 11.5,
@@ -774,15 +831,13 @@ class _HomePageState extends State<HomePage> {
                 Column(
                   children: [
                     if (controller.stickerEnabled)
-                      FxSticker(
-                        asset: 'assets/images/sticker_cat_blue.png',
-                        size: 46,
-                        fallbackIcon: Icons.pets,
-                      )
+                      const CatSticker(size: 46)
                     else
-                      const SenCat(size: 46, showBowl: false),
+                      const SizedBox(height: 46),
                     const SizedBox(height: 4),
-                    BreathingPulse(
+                    GestureDetector(
+                      onTap: _pickFocusMinutes,
+                      child: BreathingPulse(
                       active: _focusRunning,
                       minScale: 1,
                       maxScale: 1.06,
@@ -802,6 +857,7 @@ class _HomePageState extends State<HomePage> {
                           color: palette.textDark,
                         ),
                       ),
+                    ),
                     ),
                     ),
                   ],

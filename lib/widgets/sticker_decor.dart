@@ -117,3 +117,27 @@ class CornerSticker extends StatelessWidget {
     );
   }
 }
+
+
+/// 猫咪贴纸（抠图小元素 11），素材缺失时降级为爪印图标。
+class CatSticker extends StatelessWidget {
+  const CatSticker({super.key, this.size = 44});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ThemeController.instance.palette;
+    return Image.asset(
+      'assets/images/sticker_el_11.png',
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+      errorBuilder: (context, error, stackTrace) => Icon(
+        Icons.pets,
+        size: size * 0.7,
+        color: palette.primaryDark,
+      ),
+    );
+  }
+}

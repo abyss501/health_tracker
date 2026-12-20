@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/sen_theme.dart';
 import 'fx_effects.dart';
 import 'sen_art.dart';
+import 'sticker_decor.dart';
 
 /// 带按压缩放（0.96 松开回弹）的包裹层。
 class SenPress extends StatefulWidget {
@@ -280,7 +281,7 @@ class _SenPulseLoadingState extends State<SenPulseLoading>
                 child: Opacity(opacity: 0.55 + 0.45 * t, child: child),
               );
             },
-            child: const SenCat(size: 44, showBowl: false),
+            child: const CatSticker(size: 44),
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -416,7 +417,7 @@ class SenEmptyState extends StatelessWidget {
                   ),
                 ),
               ),
-              SenCat(size: 86, showBowl: showBowl),
+              const CatSticker(size: 72),
             ],
           ),
           const SizedBox(height: 10),
