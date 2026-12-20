@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
 import '../database_helper.dart';
+import '../services/backend_service.dart';
 import '../services/sample_data_service.dart';
 import '../theme/app_theme.dart';
 import '../theme/sen_theme.dart';
@@ -70,6 +71,7 @@ class _HomePageState extends State<HomePage> {
   bool _loading = true;
   String? _error;
   bool _loadingSample = false;
+  bool _backendChecked = false;
 
   Timer? _focusTimer;
   static const int _focusTotalSeconds = 25 * 60;
@@ -162,6 +164,7 @@ class _HomePageState extends State<HomePage> {
         );
         _loading = false;
       });
+      _checkBackendOnce();
     } catch (e) {
       if (!mounted) {
         return;
@@ -178,6 +181,19 @@ class _HomePageState extends State<HomePage> {
     if (mounted) {
       await _load();
     }
+  }
+
+  /// 首次进入时探测一次后端：离线只轻提示，不阻塞任何本地功能。
+  Future<void> _checkBackendOnce() async {
+    if (_backendChecked) {
+      return;
+    }
+    _backendChecked = true;
+    final health = await BackendService.instance.checkHealth();
+    if (!mounted || health.online) {
+      return;
+    }
+    senToast(context, BackendService.offlineMessage);
   }
 
   // ---------------- 专注 ----------------

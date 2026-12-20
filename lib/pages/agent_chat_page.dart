@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app_state.dart';
 import '../database_helper.dart';
 import '../services/ai_service.dart';
+import '../services/backend_service.dart';
 import '../theme/sen_theme.dart';
 import '../widgets/sen_art.dart';
 import '../widgets/sen_widgets.dart';
@@ -284,6 +285,8 @@ class _AgentChatPageState extends State<AgentChatPage> {
         _canUndo = true;
       });
       senToast(context, '智能体已执行完成');
+      // 静默同步到后端；离线时不影响本地数据。
+      unawaited(BackendService.instance.syncSilently());
     } catch (e) {
       // 写库失败时回滚已创建的数据，避免半成品。
       for (final id in createdTaskIds) {

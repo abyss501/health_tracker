@@ -4,6 +4,7 @@ import 'database_helper.dart';
 import 'pages/agent_hub_page.dart';
 import 'pages/home_page.dart';
 import 'pages/schedule_page.dart';
+import 'services/backend_service.dart';
 import 'theme/app_theme.dart';
 import 'theme/theme_controller.dart';
 import 'widgets/fx.dart';
@@ -12,6 +13,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await DatabaseHelper.instance.database;
   await ThemeController.instance.load();
+  await BackendService.instance.load();
   runApp(const PersonalAgentApp());
 }
 

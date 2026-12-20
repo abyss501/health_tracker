@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
@@ -20,8 +22,8 @@ class DatabaseHelper {
 
   static const String _databaseName = 'personal_agent.db';
 
-  /// v3：新增多主题、外观开关、AI 模型等偏好列。
-  static const int _databaseVersion = 3;
+  /// v4：新增后端地址、设备标识与上次同步时间。
+  static const int _databaseVersion = 4;
 
   static const String statusInProgress = '进行中';
   static const String statusDone = '已完成';
@@ -125,6 +127,10 @@ class DatabaseHelper {
         shake_enabled INTEGER DEFAULT 1,
         press_3d_enabled INTEGER DEFAULT 1,
         ai_model TEXT DEFAULT 'qwen-turbo',
+        backend_url TEXT DEFAULT 'http://10.0.2.2:8000',
+        device_id TEXT DEFAULT '',
+        device_name TEXT DEFAULT '我的手机',
+        last_sync_time TEXT DEFAULT '',
         updated_at TEXT
       )
     ''');
@@ -212,6 +218,10 @@ class DatabaseHelper {
       'shake_enabled': 'shake_enabled INTEGER DEFAULT 1',
       'press_3d_enabled': 'press_3d_enabled INTEGER DEFAULT 1',
       'ai_model': "ai_model TEXT DEFAULT 'qwen-turbo'",
+      'backend_url': "backend_url TEXT DEFAULT 'http://10.0.2.2:8000'",
+      'device_id': "device_id TEXT DEFAULT ''",
+      'device_name': "device_name TEXT DEFAULT '我的手机'",
+      'last_sync_time': "last_sync_time TEXT DEFAULT ''",
     };
     for (final entry in additions.entries) {
       if (!names.contains(entry.key)) {
@@ -481,6 +491,10 @@ class DatabaseHelper {
       row['shake_enabled'] = row['shake_enabled'] ?? 1;
       row['press_3d_enabled'] = row['press_3d_enabled'] ?? 1;
       row['ai_model'] = row['ai_model'] ?? 'qwen-turbo';
+      row['backend_url'] = row['backend_url'] ?? 'http://10.0.2.2:8000';
+      row['device_id'] = row['device_id'] ?? '';
+      row['device_name'] = row['device_name'] ?? '我的手机';
+      row['last_sync_time'] = row['last_sync_time'] ?? '';
       return row;
     }
     final defaults = <String, dynamic>{
@@ -501,6 +515,10 @@ class DatabaseHelper {
       'shake_enabled': 1,
       'press_3d_enabled': 1,
       'ai_model': 'qwen-turbo',
+      'backend_url': 'http://10.0.2.2:8000',
+      'device_id': '',
+      'device_name': '我的手机',
+      'last_sync_time': '',
       'updated_at': DateTime.now().toIso8601String(),
     };
     await db.insert('user_preferences', defaults);
@@ -545,6 +563,11 @@ class DatabaseHelper {
       'press_3d_enabled':
           _asIntFlag(row['press_3d_enabled'], current['press_3d_enabled']),
       'ai_model': '${row['ai_model'] ?? current['ai_model'] ?? 'qwen-turbo'}',
+      'backend_url': '${row['backend_url'] ?? current['backend_url'] ?? 'http://10.0.2.2:8000'}',
+      'device_id': '${row['device_id'] ?? current['device_id'] ?? ''}',
+      'device_name': '${row['device_name'] ?? current['device_name'] ?? '我的手机'}',
+      'last_sync_time':
+          '${row['last_sync_time'] ?? current['last_sync_time'] ?? ''}',
       'updated_at': DateTime.now().toIso8601String(),
     };
     final count = await db.update(
@@ -556,6 +579,109 @@ class DatabaseHelper {
     if (count == 0) {
       await db.insert('user_preferences', data);
     }
+  }
+
+  // ---------------- 快照与设备（后端同步） ----------------
+
+  /// 导出本地全部业务数据，供后端同步使用。
+  Future<Map<String, dynamic>> exportSnapshot() async {
+    final db = await database;
+    return <String, dynamic>{
+      'tasks': await db.query('homework_tasks'),
+      'steps': await db.query('task_steps'),
+      'materials': await db.query('task_materials'),
+      'ledgers': await db.query('ledger_records'),
+      'files': await db.query('file_records'),
+      'agent_logs': await db.query('agent_logs'),
+    };
+  }
+
+  /// 设备标识：首次调用时生成随机串并写入偏好。
+  Future<String> ensureDeviceId() async {
+    final prefs = await getUserPreferences();
+    final existing = '${prefs['device_id'] ?? ''}'.trim();
+    if (existing.isNotEmpty) {
+      return existing;
+    }
+    final now = DateTime.now();
+    final id =
+        'dev-${now.millisecondsSinceEpoch.toRadixString(16)}-${now.microsecond % 100000}';
+    await saveUserPreferences(<String, dynamic>{'device_id': id});
+    return id;
+  }
+
+  /// 用后端快照覆盖本地业务数据（偏好与主题设置保持本地不变）。
+  Future<Map<String, int>> importSnapshot(Map<String, dynamic> data) async {
+    final db = await database;
+    List<Map<String, Object?>> rowsOf(String key) {
+      final raw = data[key];
+      if (raw is! List) {
+        return <Map<String, Object?>>[];
+      }
+      return raw
+          .whereType<Map>()
+          .map((row) => Map<String, Object?>.from(row))
+          .toList();
+    }
+
+    final tasks = rowsOf('tasks');
+    final steps = rowsOf('steps');
+    final materials = rowsOf('materials');
+    final ledgers = rowsOf('ledgers');
+    final files = rowsOf('files');
+    final logs = rowsOf('agent_logs');
+
+    await db.transaction((txn) async {
+      await txn.delete('task_steps');
+      await txn.delete('task_materials');
+      await txn.delete('homework_tasks');
+      await txn.delete('ledger_records');
+      await txn.delete('file_records');
+      await txn.delete('agent_logs');
+
+      for (final row in tasks) {
+        await txn.insert('homework_tasks', row,
+            conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      for (final row in steps) {
+        await txn.insert('task_steps', row,
+            conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      for (final row in materials) {
+        await txn.insert('task_materials', row,
+            conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      for (final row in ledgers) {
+        await txn.insert('ledger_records', row,
+            conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      for (final row in files) {
+        await txn.insert('file_records', row,
+            conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      for (final log in logs) {
+        await txn.insert(
+          'agent_logs',
+          <String, Object?>{
+            'instruction': '${log['instruction'] ?? ''}',
+            'steps_json': '${log['steps_json'] ?? '[]'}',
+            'tool_calls_json': '${log['tool_calls_json'] ?? jsonEncode(log['tool_calls'] ?? <dynamic>[])}',
+            'result_summary': '${log['result_summary'] ?? log['result'] ?? ''}',
+            'created_at': '${log['created_at'] ?? DateTime.now().toIso8601String()}',
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+
+    return <String, int>{
+      'tasks': tasks.length,
+      'steps': steps.length,
+      'materials': materials.length,
+      'ledgers': ledgers.length,
+      'files': files.length,
+      'agent_logs': logs.length,
+    };
   }
 
   // ---------------- 撤销 ----------------

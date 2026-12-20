@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -9,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import '../app_state.dart';
 import '../database_helper.dart';
 import '../services/ai_service.dart';
+import '../services/backend_service.dart';
 import '../theme/sen_theme.dart';
 import '../widgets/sen_art.dart';
 import '../widgets/sen_widgets.dart';
@@ -280,6 +282,8 @@ class _FilesPageState extends State<FilesPage> {
         return;
       }
       senToast(context, '已归档 $count 个文件');
+      // 静默同步到后端；后端不可用时保留本地归档结果。
+      unawaited(BackendService.instance.syncSilently());
     } catch (e) {
       if (!mounted) {
         return;
