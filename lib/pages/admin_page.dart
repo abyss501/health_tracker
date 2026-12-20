@@ -646,7 +646,11 @@ class _AdminPageState extends State<AdminPage> {
           ),
           const SizedBox(height: 4),
           Text(
-            '提示：模拟器用 10.0.2.2，真机填电脑局域网 IP；后端不可用时全部功能仍走本地 SQLite。',
+            '连接方式：\n'
+            '① 模拟器 → http://10.0.2.2:8000\n'
+            '② 真机 USB（推荐）→ 电脑执行 adb reverse tcp:8000 tcp:8000 后填 http://127.0.0.1:8000\n'
+            '③ 同一 Wi-Fi/热点 → http://电脑局域网IP:8000\n'
+            '后端不可用时全部功能仍走本地 SQLite。',
             style: TextStyle(fontSize: 11, height: 1.5, color: palette.textMuted),
           ),
         ],

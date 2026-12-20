@@ -38,6 +38,7 @@
 - 业务规则由本人定义：三类冲突（单日超 `max_tasks_per_day`、中/高优先级间隔 < `buffer_minutes`、会议与高优先级作业同日间隔 ≤ 2 小时）、顺延方向（生活/低优先级先动）、撤销快照结构（reschedule 存 deadline、agent 存新建 id）；
 - 控制权设计：AI 输出一律作为建议，模糊时间必须人工确认，记账可逐条移除，执行前写快照、执行后可撤销、失败自动回滚；
 - 样式与主题语义：打卡三态（变灰/划线/对勾徽标）、着色四模式（固定/详情/分类/优先级）、四套主题与自定义主色/背景色的取值与视觉映射由本人确定，并做成实时预览；
+- 架构主次：APK 与本地 SQLite 为主，FastAPI/`/admin` 仅为同步与演示加分；真机 USB 用 `adb reverse tcp:8000 tcp:8000` 后填 `http://127.0.0.1:8000`；
 - 后端验收：本机实测 `/health`、`/api/sync/upload`、`/api/sync/download`、`/api/theme`、`/api/admin/stats`、`/api/admin/reset?confirm=true` 均返回 200，未配置 Key 时 `/api/ai/proxy` 返回中文说明；
 - 验证方式：`flutter analyze` 0 问题、`flutter test` 全部通过后提交；真机验证模糊时间澄清、冲突顺延与撤销、延期1天、专注计时写入、记账汇总、智能体多意图执行与撤销、断网提示，以及本轮的主题切换即时生效、背景图替换与缺图降级、粒子/抖动/3D 开关、首页折叠展开、三 Tab 与双子页签切换；
 - 密钥安全：真实 Key 只存在 `lib/secrets.dart`（已被 .gitignore 忽略），仓库内提供占位模板；不把密钥写入任何文档或截图。
