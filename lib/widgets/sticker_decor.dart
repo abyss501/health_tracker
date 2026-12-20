@@ -42,6 +42,12 @@ const List<String> kElementStickers = <String>[
   'assets/images/sticker_el_36.png',
 ];
 
+/// 同一名称稳定地决定贴纸放左还是放右（一半左一半右）。
+bool stickerAlignRight(Object key) {
+  final seed = key.toString().codeUnits.fold<int>(3, (sum, code) => sum + code);
+  return seed.isOdd;
+}
+
 /// 按名称稳定地挑选一个小元素（同一标题每次相同，不闪烁）。
 String elementStickerFor(Object key, {int offset = 0}) {
   final seed = key.toString().codeUnits.fold<int>(7, (sum, code) => sum + code);
@@ -96,17 +102,20 @@ class CornerSticker extends StatelessWidget {
     this.size = 30,
     this.offset = const Offset(-8, -10),
     this.opacity = 0.95,
+    this.alignRight = false,
   });
 
   final String name;
   final double size;
   final Offset offset;
   final double opacity;
+  final bool alignRight;
 
   @override
   Widget build(BuildContext context) {
     return Positioned(
-      left: offset.dx,
+      left: alignRight ? null : offset.dx,
+      right: alignRight ? offset.dx : null,
       bottom: offset.dy,
       child: DecorSticker(
         asset: elementStickerFor(name),

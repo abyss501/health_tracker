@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'database_helper.dart';
+import 'services/ai_key_store.dart';
 import 'pages/agent_hub_page.dart';
 import 'pages/home_page.dart';
 import 'pages/schedule_page.dart';
@@ -14,6 +15,8 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await DatabaseHelper.instance.database;
   await ThemeController.instance.load();
+  final prefs = await DatabaseHelper.instance.getUserPreferences();
+  AiKeyStore.load('${prefs['ai_api_key'] ?? ''}');
   await BackendService.instance.load();
   runApp(const PersonalAgentApp());
 }

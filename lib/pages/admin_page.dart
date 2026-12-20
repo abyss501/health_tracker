@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
 import '../database_helper.dart';
-import '../secrets.dart';
+import '../services/ai_key_store.dart';
 import '../services/backend_service.dart';
 import '../services/sample_data_service.dart';
 import '../theme/app_theme.dart';
@@ -55,6 +55,7 @@ class _AdminPageState extends State<AdminPage> {
 
   final TextEditingController _backendController = TextEditingController();
   final TextEditingController _deviceNameController = TextEditingController();
+  final TextEditingController _apiKeyController = TextEditingController();
   bool? _backendOnline;
   bool _checkingBackend = false;
   bool _syncingBackend = false;
@@ -78,13 +79,11 @@ class _AdminPageState extends State<AdminPage> {
     _focusController.dispose();
     _backendController.dispose();
     _deviceNameController.dispose();
+    _apiKeyController.dispose();
     super.dispose();
   }
 
-  bool get _keyConfigured {
-    final key = kQwenApiKey.trim();
-    return key.isNotEmpty && key != '在这里填你的千问Key';
-  }
+  bool get _keyConfigured => AiKeyStore.configured;
 
   Future<void> _load() async {
     if (mounted) {
@@ -96,6 +95,7 @@ class _AdminPageState extends State<AdminPage> {
     try {
       final prefs = await DatabaseHelper.instance.getUserPreferences();
       final counts = await DatabaseHelper.instance.tableCounts();
+      _apiKeyController.text = AiKeyStore.stored;
       if (!mounted) {
         return;
       }
@@ -281,20 +281,42 @@ class _AdminPageState extends State<AdminPage> {
     return result == true && mounted;
   }
 
+  Future<void> _saveApiKey() async {
+    final key = _apiKeyController.text.trim();
+    if (key.isNotEmpty && key.length < 12) {
+      senToast(context, '密钥格式看起来不对，请检查后重试');
+      return;
+    }
+    try {
+      await DatabaseHelper.instance.saveUserPreferences(<String, dynamic>{
+        'ai_api_key': key,
+      });
+      AiKeyStore.load(key);
+      if (!mounted) {
+        return;
+      }
+      setState(() => _apiKeyController.text = key);
+      senToast(context, key.isEmpty ? '已清除，回退到 secrets.dart 中的密钥' : '密钥已保存，立即生效');
+    } catch (e) {
+      if (!mounted) {
+        return;
+      }
+      senToast(context, '保存密钥失败：${senErrorText(e)}');
+    }
+  }
+
   void _showKeyHelp() {
     showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: ThemeController.instance.palette.card,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: const Text('如何更新 AI 密钥'),
+        title: const Text('AI 密钥怎么用'),
         content: const Text(
-          '为保障密钥安全，应用不在运行时写入明文密钥。\n\n'
-          '步骤：\n'
-          '1. 打开项目中的 lib/secrets.dart；\n'
-          '2. 修改 const String kQwenApiKey = \'你的sk-Key\'；\n'
-          '3. 重新执行 flutter build apk --release 并安装新包。\n\n'
-          '密钥文件已被 .gitignore 忽略，不会进入版本库。',
+          '优先级：App 内填写的密钥 > lib/secrets.dart 中的密钥。\n\n'
+          '在上方输入框粘贴 sk- 开头的千问 Key，点“保存密钥”即可立即生效，无需重新打包。\n'
+          '点“清除密钥”会删除本地保存的 Key 并回退到 secrets.dart。\n\n'
+          '密钥仅保存在本机 SQLite 的 user_preferences.ai_api_key，界面不显示明文，也不会写入日志。',
         ),
         actions: [
           TextButton(
@@ -692,15 +714,45 @@ class _AdminPageState extends State<AdminPage> {
           const SizedBox(height: 8),
           Text(
             _keyConfigured
-                ? '当前模型 $_model，密钥仅保存在本地 secrets.dart，界面不显示明文。'
-                : '未配置时 AI 功能会提示“未配置AI密钥，请先在secrets.dart中填写”。',
+                ? '当前模型 $_model。密钥来源：App 内填写优先，其次 secrets.dart；界面不显示明文。'
+                : '未配置时 AI 功能会提示“未配置AI密钥，请在后台管理「AI 状态」里填写”。',
             style: TextStyle(fontSize: 11.5, height: 1.6, color: palette.textBody),
           ),
           const SizedBox(height: 10),
-          OutlinedButton.icon(
-            onPressed: _showKeyHelp,
-            icon: const Icon(Icons.key_outlined, size: 17),
-            label: const Text('查看/更新密钥方法'),
+          TextField(
+            controller: _apiKeyController,
+            obscureText: true,
+            decoration: InputDecoration(
+              labelText: '千问 API Key（sk- 开头）',
+              hintText: '粘贴后点右侧保存即可生效',
+              prefixIcon: const Icon(Icons.key_outlined, size: 18),
+              isDense: true,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: _saveApiKey,
+                  icon: const Icon(Icons.check, size: 17),
+                  label: const Text('保存密钥'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              OutlinedButton(
+                onPressed: () {
+                  _apiKeyController.clear();
+                  _saveApiKey();
+                },
+                child: const Text('清除密钥'),
+              ),
+              IconButton(
+                onPressed: _showKeyHelp,
+                icon: const Icon(Icons.help_outline, size: 18),
+                tooltip: '密钥说明',
+              ),
+            ],
           ),
         ],
       ),

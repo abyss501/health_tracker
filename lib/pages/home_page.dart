@@ -1694,10 +1694,18 @@ class _HomePageState extends State<HomePage> {
                             color: entries[i].color.withValues(alpha: 0.55),
                             borderRadius: BorderRadius.circular(9),
                           ),
-                          child: Icon(
-                            entries[i].icon,
-                            size: 16,
-                            color: palette.textDark,
+                          child: Center(
+                            child: ThemeController.instance.stickerEnabled
+                                ? DecorSticker(
+                                    asset: elementStickerFor(entries[i].label),
+                                    size: 22,
+                                    angle: 0.1,
+                                  )
+                                : Icon(
+                                    entries[i].icon,
+                                    size: 16,
+                                    color: palette.textDark,
+                                  ),
                           ),
                         ),
                         Text(

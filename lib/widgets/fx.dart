@@ -547,7 +547,11 @@ class _SectionBoxState extends State<SectionBox>
           Row(
             children: [
               if (widget.icon != null) ...[
-                Icon(widget.icon, size: 17, color: palette.primaryDark),
+                SectionLeadingIcon(
+                  icon: widget.icon!,
+                  name: widget.title,
+                  enabled: widget.decor,
+                ),
                 const SizedBox(width: 6),
               ],
               Text(
@@ -597,7 +601,11 @@ class _SectionBoxState extends State<SectionBox>
         ],
           ),
           if (widget.decor && widget.stickerAsset == null)
-            CornerSticker(name: widget.title, size: 28),
+            CornerSticker(
+              name: widget.title,
+              size: 28,
+              alignRight: stickerAlignRight(widget.title),
+            ),
         ],
       ),
     );
@@ -653,6 +661,44 @@ class _SpinningFabState extends State<SpinningFab>
         child: Icon(widget.icon),
       ),
       label: Text(widget.label ?? ''),
+    );
+  }
+}
+
+
+/// 分区标题左侧图标：开启贴纸时只显示抠图小元素，否则显示 Material 图标（只留一个）。
+class SectionLeadingIcon extends StatelessWidget {
+  const SectionLeadingIcon({
+    super.key,
+    required this.icon,
+    required this.name,
+    this.enabled = true,
+  });
+
+  final IconData icon;
+  final String name;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = fxPalette;
+    if (!enabled || !ThemeController.instance.stickerEnabled) {
+      return Icon(icon, size: 17, color: palette.primaryDark);
+    }
+    return Container(
+      width: 24,
+      height: 24,
+      decoration: BoxDecoration(
+        color: palette.primary.withValues(alpha: 0.28),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Center(
+        child: DecorSticker(
+          asset: elementStickerFor(name),
+          size: 18,
+          angle: -0.12,
+        ),
+      ),
     );
   }
 }

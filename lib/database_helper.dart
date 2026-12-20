@@ -23,7 +23,7 @@ class DatabaseHelper {
   static const String _databaseName = 'personal_agent.db';
 
   /// v4：新增后端地址、设备标识与上次同步时间。
-  static const int _databaseVersion = 4;
+  static const int _databaseVersion = 5;
 
   static const String statusInProgress = '进行中';
   static const String statusDone = '已完成';
@@ -127,6 +127,7 @@ class DatabaseHelper {
         shake_enabled INTEGER DEFAULT 1,
         press_3d_enabled INTEGER DEFAULT 1,
         ai_model TEXT DEFAULT 'qwen-turbo',
+        ai_api_key TEXT DEFAULT '',
         backend_url TEXT DEFAULT 'http://10.0.2.2:8000',
         device_id TEXT DEFAULT '',
         device_name TEXT DEFAULT '我的手机',
@@ -218,6 +219,7 @@ class DatabaseHelper {
       'shake_enabled': 'shake_enabled INTEGER DEFAULT 1',
       'press_3d_enabled': 'press_3d_enabled INTEGER DEFAULT 1',
       'ai_model': "ai_model TEXT DEFAULT 'qwen-turbo'",
+      'ai_api_key': "ai_api_key TEXT DEFAULT ''",
       'backend_url': "backend_url TEXT DEFAULT 'http://10.0.2.2:8000'",
       'device_id': "device_id TEXT DEFAULT ''",
       'device_name': "device_name TEXT DEFAULT '我的手机'",
@@ -491,6 +493,7 @@ class DatabaseHelper {
       row['shake_enabled'] = row['shake_enabled'] ?? 1;
       row['press_3d_enabled'] = row['press_3d_enabled'] ?? 1;
       row['ai_model'] = row['ai_model'] ?? 'qwen-turbo';
+      row['ai_api_key'] = row['ai_api_key'] ?? '';
       row['backend_url'] = row['backend_url'] ?? 'http://10.0.2.2:8000';
       row['device_id'] = row['device_id'] ?? '';
       row['device_name'] = row['device_name'] ?? '我的手机';
@@ -515,6 +518,7 @@ class DatabaseHelper {
       'shake_enabled': 1,
       'press_3d_enabled': 1,
       'ai_model': 'qwen-turbo',
+      'ai_api_key': '',
       'backend_url': 'http://10.0.2.2:8000',
       'device_id': '',
       'device_name': '我的手机',
@@ -563,6 +567,7 @@ class DatabaseHelper {
       'press_3d_enabled':
           _asIntFlag(row['press_3d_enabled'], current['press_3d_enabled']),
       'ai_model': '${row['ai_model'] ?? current['ai_model'] ?? 'qwen-turbo'}',
+      'ai_api_key': '${row['ai_api_key'] ?? current['ai_api_key'] ?? ''}',
       'backend_url': '${row['backend_url'] ?? current['backend_url'] ?? 'http://10.0.2.2:8000'}',
       'device_id': '${row['device_id'] ?? current['device_id'] ?? ''}',
       'device_name': '${row['device_name'] ?? current['device_name'] ?? '我的手机'}',

@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
-import '../secrets.dart';
+import 'ai_key_store.dart';
 
 /// 通义千问（OpenAI 兼容接口）服务。
 ///
@@ -15,7 +15,6 @@ class AIService {
     'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
   );
 
-  static const String _placeholderKey = '在这里填你的千问Key';
   static const String _model = 'qwen-turbo';
   static const String _parseErrorMessage = 'AI返回内容无法解析，请重试';
 
@@ -261,9 +260,9 @@ class AIService {
     required String systemPrompt,
     required String userPrompt,
   }) async {
-    final apiKey = kQwenApiKey.trim();
-    if (apiKey.isEmpty || apiKey == _placeholderKey) {
-      throw Exception('未配置AI密钥，请先在secrets.dart中填写');
+    final apiKey = AiKeyStore.effective;
+    if (apiKey.isEmpty) {
+      throw Exception('未配置AI密钥，请在后台管理「AI 状态」里填写');
     }
 
     try {

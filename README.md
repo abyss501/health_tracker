@@ -77,7 +77,11 @@ cd D:\projects\health_tracker_backend\backend
 
 接口 `https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions`，模型 `qwen-turbo`，超时 20 秒；断网提示"网络连接失败，请检查网络后重试"，解析失败提示"AI返回内容无法解析，请重试"。
 
-## 配置 secrets.dart
+## 配置 AI 密钥（App 内直接填写）
+
+打开「后台管理 → AI 状态」，把 `sk-` 开头的千问 Key 粘贴到输入框，点“保存密钥”立即生效，无需改文件、无需重新打包；密钥保存在本地 SQLite（`user_preferences.ai_api_key`），界面不回显明文。“清除密钥”会回退到 `lib/secrets.dart`。
+
+### 备选：写入 secrets.dart
 
 密钥不进版本库（`.gitignore` 已忽略 `lib/secrets.dart`）：
 
