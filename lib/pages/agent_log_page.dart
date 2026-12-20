@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app_state.dart';
 import '../database_helper.dart';
 import '../theme/sen_theme.dart';
+import '../widgets/screen_background.dart';
 import '../widgets/sen_widgets.dart';
 
 /// 智能体调用日志：历史指令、工具链与执行结果，可清空。
@@ -118,7 +119,8 @@ class _AgentLogPageState extends State<AgentLogPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return NatureScaffold(
+      asset: AppImages.log,
       appBar: AppBar(
         title: const Text('智能体日志'),
         actions: [

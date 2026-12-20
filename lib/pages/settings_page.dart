@@ -4,6 +4,7 @@ import '../app_state.dart';
 import '../database_helper.dart';
 import '../theme/sen_theme.dart';
 import '../theme/theme_controller.dart';
+import '../widgets/screen_background.dart';
 import '../widgets/sen_widgets.dart';
 
 /// 设置页：打卡样式、视图颜色、作息与专注目标。
@@ -141,7 +142,8 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return NatureScaffold(
+      asset: AppImages.settings,
       appBar: AppBar(title: const Text('设置')),
       body: _buildBody(),
     );

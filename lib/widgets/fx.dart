@@ -282,14 +282,19 @@ class StickerCard extends StatelessWidget {
     final palette = fxPalette;
     final content = Container(
       decoration: BoxDecoration(
-        color: color ?? palette.card,
+        color: (color ?? palette.card).withValues(alpha: 0.82),
         borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: palette.line),
+        border: Border.all(color: palette.line.withValues(alpha: 0.7)),
         boxShadow: <BoxShadow>[
           BoxShadow(
-            color: palette.shadow,
-            blurRadius: 16,
-            offset: const Offset(0, 6),
+            color: palette.shadow.withValues(alpha: 0.55),
+            blurRadius: 22,
+            offset: const Offset(0, 8),
+          ),
+          BoxShadow(
+            color: palette.shadow.withValues(alpha: 0.28),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
           ),
         ],
       ),

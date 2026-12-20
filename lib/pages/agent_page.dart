@@ -6,6 +6,7 @@ import '../app_state.dart';
 import '../database_helper.dart';
 import '../theme/sen_theme.dart';
 import '../widgets/fx_effects.dart';
+import '../widgets/screen_background.dart';
 import '../widgets/sen_widgets.dart';
 import 'homework_detail_page.dart';
 import 'settings_page.dart';
@@ -635,7 +636,8 @@ class _AgentPageState extends State<AgentPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return NatureScaffold(
+      asset: AppImages.schedule,
       appBar: AppBar(
         title: const Text('日程'),
         actions: [

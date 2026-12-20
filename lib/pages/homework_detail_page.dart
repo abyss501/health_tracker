@@ -8,6 +8,7 @@ import '../theme/theme_controller.dart';
 import '../widgets/fx.dart';
 import '../widgets/fx_effects.dart';
 import '../widgets/sen_art.dart';
+import '../widgets/screen_background.dart';
 import '../widgets/sen_widgets.dart';
 import 'add_homework_page.dart';
 
@@ -271,7 +272,8 @@ class _HomeworkDetailPageState extends State<HomeworkDetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return NatureScaffold(
+      asset: AppImages.detail,
       appBar: AppBar(
         title: const Text('事务详情'),
         actions: [

@@ -10,6 +10,7 @@ import '../services/sample_data_service.dart';
 import '../theme/app_theme.dart';
 import '../theme/theme_controller.dart';
 import '../widgets/fx.dart';
+import '../widgets/screen_background.dart';
 import '../widgets/sen_widgets.dart';
 import 'agent_log_page.dart';
 
@@ -307,7 +308,8 @@ class _AdminPageState extends State<AdminPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return NatureScaffold(
+      asset: AppImages.admin,
       appBar: AppBar(title: const Text('后台管理')),
       body: _buildBody(),
     );

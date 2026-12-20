@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app_state.dart';
 import '../database_helper.dart';
 import '../theme/sen_theme.dart';
+import '../widgets/screen_background.dart';
 import '../widgets/sen_widgets.dart';
 import 'homework_detail_page.dart';
 
@@ -12,7 +13,8 @@ class WeekCalendarPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return NatureScaffold(
+      asset: AppImages.week,
       appBar: AppBar(title: const Text('周历视图')),
       body: const SafeArea(child: WeekCalendarView()),
     );

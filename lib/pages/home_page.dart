@@ -1603,7 +1603,7 @@ class _HomePageState extends State<HomePage> {
                 index: i,
                 child: Tactile3DStickerButton(
                   onTap: entries[i].onTap,
-                  color: palette.card,
+                  color: palette.card.withValues(alpha: 0.84),
                   foregroundColor: palette.textDark,
                   radius: 16,
                   depth: 4,

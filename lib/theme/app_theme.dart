@@ -378,7 +378,7 @@ class AppThemeBuilder {
     );
     return base.copyWith(
       appBarTheme: AppBarTheme(
-        backgroundColor: palette.background,
+        backgroundColor: palette.background.withValues(alpha: 0.6),
         foregroundColor: palette.textDark,
         elevation: 0,
         scrolledUnderElevation: 0,

@@ -166,11 +166,20 @@ class SenTheme {
 BoxDecoration senCardDecoration({Color? color, double radius = SenMetrics.radius}) {
   final palette = ThemeController.instance.palette;
   return BoxDecoration(
-    color: color ?? palette.card,
+    color: (color ?? palette.card).withValues(alpha: 0.8),
     borderRadius: BorderRadius.circular(radius),
-    border: Border.all(color: palette.line),
+    border: Border.all(color: palette.line.withValues(alpha: 0.75)),
     boxShadow: <BoxShadow>[
-      BoxShadow(color: palette.shadow, blurRadius: 18, offset: const Offset(0, 6)),
+      BoxShadow(
+        color: palette.shadow.withValues(alpha: 0.55),
+        blurRadius: 24,
+        offset: const Offset(0, 8),
+      ),
+      BoxShadow(
+        color: palette.shadow.withValues(alpha: 0.3),
+        blurRadius: 6,
+        offset: const Offset(0, 2),
+      ),
     ],
   );
 }

@@ -4,6 +4,7 @@ import '../app_state.dart';
 import '../database_helper.dart';
 import '../theme/sen_theme.dart';
 import '../widgets/sen_art.dart';
+import '../widgets/screen_background.dart';
 import '../widgets/sen_widgets.dart';
 
 /// 记账页：列表、按分类汇总、手动添加与删除。
@@ -229,7 +230,8 @@ class _LedgerPageState extends State<LedgerPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return NatureScaffold(
+      asset: AppImages.ledger,
       appBar: AppBar(title: const Text('记账')),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _saving ? null : _addRecord,

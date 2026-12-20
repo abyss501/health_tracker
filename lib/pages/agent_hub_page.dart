@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/theme_controller.dart';
 import '../widgets/fx_effects.dart';
+import '../widgets/screen_background.dart';
 import '../widgets/sen_widgets.dart';
 import 'admin_page.dart';
 import 'agent_chat_page.dart';
@@ -30,8 +31,8 @@ class _AgentHubPageState extends State<AgentHubPage> {
   @override
   Widget build(BuildContext context) {
     final palette = ThemeController.instance.palette;
-    return Scaffold(
-      backgroundColor: Colors.transparent,
+    return NatureScaffold(
+      asset: AppImages.hub,
       appBar: AppBar(
         title: const Text('智能体 · 文件'),
         actions: [

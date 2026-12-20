@@ -7,8 +7,8 @@ import 'pages/schedule_page.dart';
 import 'services/backend_service.dart';
 import 'theme/app_theme.dart';
 import 'theme/theme_controller.dart';
-import 'widgets/fx.dart';
 import 'widgets/fx_effects.dart';
+import 'widgets/screen_background.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -61,15 +61,13 @@ class _MainPageState extends State<MainPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: AppBackground(
-        child: IndexedStack(
-          index: _currentIndex,
-          children: const <Widget>[
-            HomePage(),
-            SchedulePage(),
-            AgentHubPage(),
-          ],
-        ),
+      body: IndexedStack(
+        index: _currentIndex,
+        children: const <Widget>[
+          ScreenBackground(asset: AppImages.home, child: HomePage()),
+          SchedulePage(),
+          AgentHubPage(),
+        ],
       ),
       bottomNavigationBar: _buildNavBar(),
     );
@@ -79,8 +77,15 @@ class _MainPageState extends State<MainPage> {
     final palette = ThemeController.instance.palette;
     return Container(
       decoration: BoxDecoration(
-        color: palette.background,
-        border: Border(top: BorderSide(color: palette.line)),
+        color: palette.background.withValues(alpha: 0.84),
+        border: Border(top: BorderSide(color: palette.line.withValues(alpha: 0.8))),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: palette.shadow.withValues(alpha: 0.5),
+            blurRadius: 18,
+            offset: const Offset(0, -4),
+          ),
+        ],
       ),
       child: SafeArea(
         top: false,
