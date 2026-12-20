@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
+import '../theme/theme_controller.dart';
 import 'ai_key_store.dart';
 
 /// 通义千问（OpenAI 兼容接口）服务。
@@ -15,7 +16,7 @@ class AIService {
     'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
   );
 
-  static const String _model = 'qwen-turbo';
+  String get _model => ThemeController.instance.aiModel;
   static const String _parseErrorMessage = 'AI返回内容无法解析，请重试';
 
   static const String _noticeSystemPrompt =
