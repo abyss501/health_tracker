@@ -75,8 +75,17 @@ class ThemeController extends ChangeNotifier {
     doneStyle = '${data['done_style'] ?? 'strikethrough'}';
     colorMode = '${data['color_mode'] ?? 'category'}';
     dailyFocusGoal = (data['daily_focus_goal'] as num?)?.toInt() ?? 60;
-    aiModel = '${data['ai_model'] ?? 'qwen-turbo'}';
+    aiModel = _normalizeModel(data['ai_model']);
     palette = _resolvePalette();
+  }
+
+  /// 模型名必须干净，否则拼进请求体会被百炼判为 404 模型不存在。
+  static String _normalizeModel(Object? raw) {
+    final text = '${raw ?? ''}'.trim();
+    if (text.isEmpty) {
+      return 'qwen-turbo';
+    }
+    return text;
   }
 
   AppPalette _resolvePalette() {

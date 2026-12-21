@@ -7,6 +7,25 @@ import 'package:http/http.dart' as http;
 import '../theme/theme_controller.dart';
 import 'ai_key_store.dart';
 
+/// AI 请求失败（带状态码与百炼错误码，便于区分密钥、模型、额度问题）。
+class AiRequestException implements Exception {
+  AiRequestException(
+    this.message, {
+    this.statusCode = 0,
+    this.code = '',
+  });
+
+  final String message;
+  final int statusCode;
+  final String code;
+
+  /// 404 表示模型名不存在或该账号未开通此模型，可自动换下一个模型重试。
+  bool get isModelNotFound => statusCode == 404 || code.contains('model_not_found');
+
+  @override
+  String toString() => message;
+}
+
 /// 通义千问（OpenAI 兼容接口）服务。
 ///
 /// 负责口头通知/文档要求解析、进度拆解与文件分类，所有方法都要求模型只输出
@@ -18,6 +37,22 @@ class AIService {
 
   String get _model => ThemeController.instance.aiModel;
   static const String _parseErrorMessage = 'AI返回内容无法解析，请重试';
+
+  /// 用户所选模型返回 404 时依次回退的模型（都在百炼免费额度内）。
+  static const List<String> modelFallbacks = <String>[
+    'qwen-turbo',
+    'qwen-plus',
+    'qwen-flash',
+  ];
+
+  /// 后台管理里「测试 AI 连接」用：真实请求一次，返回模型回复。
+  Future<String> testConnection() {
+    return _chat(
+      systemPrompt: '你是连通性测试助手，只回复四个字：连接正常。',
+      userPrompt: '请回复：连接正常',
+      maxTokens: 32,
+    );
+  }
 
   static const String _noticeSystemPrompt =
       '你是大学生的个人事务助手，从老师口头通知或作业要求文档中识别所有待办事务。'
@@ -260,14 +295,52 @@ class AIService {
   Future<String> _chat({
     required String systemPrompt,
     required String userPrompt,
+    int? maxTokens,
   }) async {
     final apiKey = AiKeyStore.effective;
     if (apiKey.isEmpty) {
       throw Exception('未配置AI密钥，请在后台管理「AI 状态」里填写');
     }
 
+    final tried = <String>[];
+    final ordered = <String>[
+      _model,
+      ...modelFallbacks.where((model) => model != _model),
+    ];
+    AiRequestException? lastError;
+    for (final model in ordered) {
+      tried.add(model);
+      try {
+        return await _requestOnce(
+          model: model,
+          apiKey: apiKey,
+          systemPrompt: systemPrompt,
+          userPrompt: userPrompt,
+          maxTokens: maxTokens,
+        );
+      } on AiRequestException catch (e) {
+        lastError = e;
+        // 只有“模型不存在/未开通”才换下一个模型；密钥错误、额度用尽直接报给用户。
+        if (!e.isModelNotFound) {
+          rethrow;
+        }
+      }
+    }
+    throw Exception(
+      '${lastError?.message ?? 'AI请求失败'}（已尝试模型：${tried.join('、')}）',
+    );
+  }
+
+  Future<String> _requestOnce({
+    required String model,
+    required String apiKey,
+    required String systemPrompt,
+    required String userPrompt,
+    int? maxTokens,
+  }) async {
+    http.Response response;
     try {
-      final response = await http
+      response = await http
           .post(
             _endpoint,
             headers: <String, String>{
@@ -275,45 +348,91 @@ class AIService {
               'Content-Type': 'application/json',
             },
             body: jsonEncode(<String, dynamic>{
-              'model': _model,
+              'model': model,
               'messages': <Map<String, String>>[
                 <String, String>{'role': 'system', 'content': systemPrompt},
                 <String, String>{'role': 'user', 'content': userPrompt},
               ],
+              'max_tokens': ?maxTokens,
             }),
           )
           .timeout(const Duration(seconds: 20));
-
-      if (response.statusCode != 200) {
-        throw Exception('AI请求失败，状态码：${response.statusCode}');
-      }
-
-      final responseBody = jsonDecode(utf8.decode(response.bodyBytes));
-      if (responseBody is! Map<String, dynamic>) {
-        throw Exception('AI返回格式异常');
-      }
-      final choices = responseBody['choices'];
-      if (choices is! List || choices.isEmpty) {
-        throw Exception('AI未返回有效内容');
-      }
-      final firstChoice = choices.first;
-      if (firstChoice is! Map) {
-        throw Exception('AI返回格式异常');
-      }
-      final message = firstChoice['message'];
-      if (message is! Map) {
-        throw Exception('AI返回格式异常');
-      }
-      final content = message['content'];
-      if (content is! String || content.trim().isEmpty) {
-        throw Exception('AI返回内容为空');
-      }
-      return content.trim();
     } on TimeoutException {
       throw Exception('网络连接失败，请检查网络后重试');
     } on SocketException {
       throw Exception('网络连接失败，请检查网络后重试');
     }
+
+    if (response.statusCode != 200) {
+      throw _errorFrom(response);
+    }
+
+    final responseBody = jsonDecode(utf8.decode(response.bodyBytes));
+    if (responseBody is! Map<String, dynamic>) {
+      throw Exception('AI返回格式异常');
+    }
+    final choices = responseBody['choices'];
+    if (choices is! List || choices.isEmpty) {
+      throw Exception('AI未返回有效内容');
+    }
+    final firstChoice = choices.first;
+    if (firstChoice is! Map) {
+      throw Exception('AI返回格式异常');
+    }
+    final message = firstChoice['message'];
+    if (message is! Map) {
+      throw Exception('AI返回格式异常');
+    }
+    final content = message['content'];
+    if (content is! String || content.trim().isEmpty) {
+      throw Exception('AI返回内容为空');
+    }
+    return content.trim();
+  }
+
+  /// 把百炼返回的 error.code / error.message 翻成能直接照着做的中文提示。
+  AiRequestException _errorFrom(http.Response response) {
+    Map<String, dynamic>? body;
+    try {
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      if (decoded is Map<String, dynamic>) {
+        body = decoded;
+      }
+    } catch (_) {
+      body = null;
+    }
+    final error = body?['error'];
+    final code = error is Map ? '${error['code'] ?? ''}' : '';
+    final rawMessage = error is Map ? '${error['message'] ?? ''}' : '';
+    final requestId = '${body?['request_id'] ?? ''}';
+    final detail = rawMessage.isNotEmpty
+        ? rawMessage
+        : (code.isNotEmpty ? code : '服务器未返回原因');
+    final status = response.statusCode;
+    final String friendly;
+    switch (status) {
+      case 401:
+        friendly = 'AI密钥无效（401）：请在后台管理「AI 状态」重新填写千问 Key';
+        break;
+      case 403:
+        friendly = '无权使用该模型（403）：请到阿里云百炼控制台开通并授权';
+        break;
+      case 404:
+        friendly = '模型不存在或未开通（404）：$detail';
+        break;
+      case 429:
+        friendly = '免费额度用尽或请求太频繁（429）：请稍后再试，或到百炼控制台查看免费额度';
+        break;
+      default:
+        friendly = 'AI请求失败（$status）：$detail';
+    }
+    // 正规接口一定会带 request_id；没有说明请求可能被网络工具（加速器/代理）拦截了。
+    final suffix = requestId.isEmpty ? ' · 未返回 request_id，可能被代理拦截' : '';
+    return AiRequestException(
+      '$friendly$suffix',
+      statusCode: status,
+      code: code,
+    );
   }
 
   /// 清理 ```json 代码块后再解析。

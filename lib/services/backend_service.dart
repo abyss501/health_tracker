@@ -43,7 +43,23 @@ class BackendService {
 
   static const String offlineMessage = '后端未连接，已使用本地离线模式';
 
+  /// 启动时自动扫描的候选后端地址；第一个健康检查通过的会被持久化。
+  /// 顺序：上次成功 → 模拟器 → adb reverse → 写死的当前电脑 IP → 常见内网网段 → Android 热点 → Docker。
+  static const List<String> autoCandidates = <String>[
+    defaultBaseUrl,                       // 模拟器
+    'http://127.0.0.1:8000',              // adb reverse
+    'http://10.76.75.209:8000',           // 当前电脑局域网 IP（写死）
+    'http://10.0.0.100:8000',
+    'http://192.168.1.100:8000',
+    'http://192.168.0.100:8000',
+    'http://192.168.31.100:8000',         // 小米路由器常见
+    'http://192.168.43.1:8000',           // Android 手机开热点的网关
+    'http://172.17.0.1:8000',              // Docker 桥接
+  ];
+
   static const Duration _timeout = Duration(seconds: 5);
+  static const Duration _probeTimeout = Duration(seconds: 2);
+  static const Duration _discoverTotalTimeout = Duration(seconds: 15);
 
   String _baseUrl = defaultBaseUrl;
   String _deviceId = '';
@@ -75,10 +91,13 @@ class BackendService {
   }
 
   /// 从本地偏好读取后端地址、设备信息（启动时调用一次即可）。
+  /// 读完成后自动触发后台 [autoDiscover]，找到可用后端立即替换并持久化。
   Future<void> load() async {
     try {
       final prefs = await DatabaseHelper.instance.getUserPreferences();
-      _baseUrl = normalizeUrl('${prefs['backend_url'] ?? ''}');
+      final saved = normalizeUrl('${prefs['backend_url'] ?? ''}');
+      // 先信任存过的地址（哪怕是默认值），autoDiscover 会在后台验证/替换。
+      _baseUrl = saved;
       _deviceName = '${prefs['device_name'] ?? '我的手机'}';
       _deviceId = '${prefs['device_id'] ?? ''}';
       _lastSyncTime = '${prefs['last_sync_time'] ?? ''}';
@@ -89,6 +108,55 @@ class BackendService {
       // 数据库暂不可用时保持默认地址，不影响离线功能。
     }
     loaded = true;
+    // 后台自动探测，不阻塞 UI；发现可用地址后会持久化并替换当前 baseUrl。
+    unawaited(autoDiscover());
+  }
+
+  /// 后台并发扫描候选地址；第一个健康检查通过的写入 SQLite 并设为当前 [baseUrl]。
+  /// 已成功探测的地址会被持久化，下次启动排到候选首位，命中后立即返回不再扫描。
+  Future<String?> autoDiscover() async {
+    await _ensure();
+    // 优先：先试已存的地址（不管是不是默认值）—— 上次能通这次大概率还能通。
+    final savedUrl = _baseUrl;
+    final probeUrls = <String>[
+      if (savedUrl != defaultBaseUrl && savedUrl.isNotEmpty) savedUrl,
+      ...autoCandidates,
+    ];
+    // 去重
+    final seen = <String>{};
+    final unique = probeUrls.where((u) => seen.add(u)).toList();
+
+    // 所有 probe 并发执行（每个 2s 超时），总耗时约等于最慢的那一个。
+    Future<String?> probeOne(String url) async {
+      try {
+        await http.get(Uri.parse('$url/health')).timeout(_probeTimeout);
+        return url;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    try {
+      final results = await Future.wait<String?>(
+        unique.map(probeOne),
+      ).timeout(_discoverTotalTimeout);
+      for (final url in results) {
+        if (url != null && url.isNotEmpty) {
+          if (url != _baseUrl) {
+            _baseUrl = url;
+            await DatabaseHelper.instance.saveUserPreferences(<String, dynamic>{
+              'backend_url': url,
+            });
+          }
+          return url;
+        }
+      }
+    } on TimeoutException {
+      // 全部超时
+    } catch (_) {
+      // 其他异常忽略
+    }
+    return null;
   }
 
   /// 保存后端地址与设备名称，并确保设备标识存在。

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app_state.dart';
 import '../database_helper.dart';
 import '../services/ai_key_store.dart';
+import '../services/ai_service.dart';
 import '../services/backend_service.dart';
 import '../services/sample_data_service.dart';
 import '../theme/app_theme.dart';
@@ -40,6 +41,13 @@ class _AdminPageState extends State<AdminPage> {
     '#F3EDF9',
   ];
 
+  /// 可选模型下拉项；数据库里存的历史值不在列表内时回退到第一项，避免下拉崩溃。
+  static const List<String> _modelOptions = <String>[
+    'qwen-turbo',
+    'qwen-plus',
+    'qwen-flash',
+  ];
+
   final TextEditingController _wakeController = TextEditingController();
   final TextEditingController _sleepController = TextEditingController();
   final TextEditingController _maxController = TextEditingController();
@@ -59,8 +67,13 @@ class _AdminPageState extends State<AdminPage> {
   bool? _backendOnline;
   bool _checkingBackend = false;
   bool _syncingBackend = false;
-  String _backendMessage = '';
+  String _backendMessage = '正在自动探测后端…';
   String _lastSync = '';
+
+  final AIService _aiService = AIService();
+  bool _aiTesting = false;
+  bool? _aiTestOk;
+  String _aiTestMessage = '';
 
   @override
   void initState() {
@@ -68,6 +81,41 @@ class _AdminPageState extends State<AdminPage> {
     _backendController.text = BackendService.instance.baseUrl;
     _deviceNameController.text = BackendService.instance.deviceName;
     _load();
+    // 后台自动探测后端地址，成功后自动填入，用户无需手动填。
+    unawaited(_autoDiscoverBackend());
+  }
+
+  Future<void> _autoDiscoverBackend() async {
+    // 先尝试已存地址的健康检查 —— 如果存的就是可用的，无需再扫候选。
+    try {
+      final health = await BackendService.instance.checkHealth();
+      if (health.online && mounted) {
+        setState(() {
+          _backendOnline = true;
+          _backendMessage = health.message;
+          _backendController.text = BackendService.instance.baseUrl;
+        });
+        return;
+      }
+    } catch (_) {
+      // 存的地址也不通，继续自动探测。
+    }
+    final discovered = await BackendService.instance.autoDiscover();
+    if (!mounted) {
+      return;
+    }
+    if (discovered != null) {
+      setState(() {
+        _backendOnline = true;
+        _backendMessage = '已自动发现后端 · $discovered';
+        _backendController.text = discovered;
+      });
+    } else {
+      setState(() {
+        _backendOnline = false;
+        _backendMessage = '未发现后端 · 已使用本地离线模式（可手动填写）';
+      });
+    }
   }
 
   @override
@@ -105,7 +153,10 @@ class _AdminPageState extends State<AdminPage> {
         _maxController.text = '${prefs['max_tasks_per_day'] ?? 3}';
         _bufferController.text = '${prefs['buffer_minutes'] ?? 60}';
         _focusController.text = '${prefs['daily_focus_goal'] ?? 60}';
-        _model = '${prefs['ai_model'] ?? 'qwen-turbo'}';
+        final savedModel = '${prefs['ai_model'] ?? 'qwen-turbo'}'.trim();
+        _model = _modelOptions.contains(savedModel)
+            ? savedModel
+            : _modelOptions.first;
         _backendController.text = '${prefs['backend_url'] ?? BackendService.defaultBaseUrl}';
         _deviceNameController.text = '${prefs['device_name'] ?? '我的手机'}';
         _lastSync = '${prefs['last_sync_time'] ?? ''}';
@@ -326,6 +377,39 @@ class _AdminPageState extends State<AdminPage> {
         ],
       ),
     );
+  }
+
+  /// 真实请求一次百炼，把密钥/模型/额度问题一次性暴露出来。
+  Future<void> _testAi() async {
+    if (_aiTesting) {
+      return;
+    }
+    setState(() {
+      _aiTesting = true;
+      _aiTestOk = null;
+      _aiTestMessage = '正在请求阿里云百炼，请稍候…';
+    });
+    try {
+      final reply = await _aiService.testConnection();
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _aiTesting = false;
+        _aiTestOk = true;
+        _aiTestMessage =
+            '连接正常 · 模型 ${ThemeController.instance.aiModel} 回复：$reply';
+      });
+    } catch (e) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _aiTesting = false;
+        _aiTestOk = false;
+        _aiTestMessage = senErrorText(e);
+      });
+    }
   }
 
   @override
@@ -754,6 +838,47 @@ class _AdminPageState extends State<AdminPage> {
               ),
             ],
           ),
+          const SizedBox(height: 10),
+          Bouncy3DButton(
+            expand: true,
+            particles: false,
+            onTap: _aiTesting ? null : _testAi,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (_aiTesting)
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                else
+                  const Icon(Icons.network_check, size: 17),
+                const SizedBox(width: 8),
+                Text(_aiTesting ? '正在测试…' : '测试 AI 连接'),
+              ],
+            ),
+          ),
+          if (_aiTestMessage.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: (_aiTestOk == false ? palette.urgent : palette.primary)
+                    .withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                _aiTestMessage,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  height: 1.55,
+                  color: _aiTestOk == false ? palette.urgent : palette.textDark,
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -1343,7 +1468,7 @@ class _AdminPageState extends State<AdminPage> {
           DropdownButtonFormField<String>(
             initialValue: _model,
             decoration: const InputDecoration(labelText: 'AI 模型'),
-            items: const <String>['qwen-turbo', 'qwen-plus']
+            items: _modelOptions
                 .map(
                   (model) => DropdownMenuItem<String>(
                     value: model,
