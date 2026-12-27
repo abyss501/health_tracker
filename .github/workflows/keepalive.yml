@@ -1,0 +1,13 @@
+name: Keep cloud backend awake
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping /health
+        run: curl -fsS -m 30 https://health-tracker-backend-production-d6d0c08e.up.railway.app/health || true

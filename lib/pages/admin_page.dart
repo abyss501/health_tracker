@@ -67,7 +67,7 @@ class _AdminPageState extends State<AdminPage> {
   bool? _backendOnline;
   bool _checkingBackend = false;
   bool _syncingBackend = false;
-  String _backendMessage = '正在自动探测后端…';
+  String _backendMessage = '正在自动探测后端（云端首次唤醒约需 10~20 秒）…';
   String _lastSync = '';
 
   final AIService _aiService = AIService();

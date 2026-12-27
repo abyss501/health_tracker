@@ -1,0 +1,7 @@
+logs/
+__pycache__/
+*.pyc
+data/
+*.bat
+server_launcher.py
+backend_watchdog.py
